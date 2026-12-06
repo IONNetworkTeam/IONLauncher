@@ -164,7 +164,10 @@
                 <div class="gh"><h3><%- lang('settings.dropinMods') %></h3><i></i></div>
                 <div class="row">
                     <div><div class="rt"><%- lang('settings.dropinModsTitle') %></div><div class="rd"><%- lang('settings.dropinModsDesc') %></div></div>
-                    <button id="settingsDropinFileSystemButton" class="btn"><%- lang('settings.addMods') %></button>
+                    <div class="ws-mod-actions">
+                        <button id="settingsBrowseModsButton" class="btn btn-accent"><%- lang('settings.browseMods') %></button>
+                        <button id="settingsDropinFileSystemButton" class="btn"><%- lang('settings.addMods') %></button>
+                    </div>
                 </div>
                 <div id="settingsDropinModsContent"></div>
 
@@ -176,8 +179,15 @@
                             <div class="settingsSelectSelected field" id="settingsShadersSelected"><%- lang('settings.selectShaderpack') %></div>
                             <div class="settingsSelectOptions" id="settingsShadersOptions" hidden></div>
                         </div>
+                        <button id="settingsBrowseShadersButton" class="btn btn-accent"><%- lang('settings.browseShaders') %></button>
                         <button id="settingsShaderpackButton" class="btn" title="<%- lang('settings.shaderpackFolder') %>" aria-label="<%- lang('settings.shaderpackFolder') %>">+</button>
                     </div>
+                </div>
+
+                <div class="gh"><h3><%- lang('settings.resourcepacks') %></h3><i></i></div>
+                <div class="row">
+                    <div><div class="rt"><%- lang('settings.resourcepacksTitle') %></div><div class="rd"><%- lang('settings.resourcepacksDesc') %></div></div>
+                    <button id="settingsBrowseResourcepacksButton" class="btn btn-accent"><%- lang('settings.browseResourcepacks') %></button>
                 </div>
 
                 <div class="gh"><h3><%- lang('settings.requiredMods') %></h3><i></i></div>
@@ -296,4 +306,5 @@
         </div>
     </div>
     <script src="./assets/js/scripts/settings.js"></script>
+    <script src="./assets/js/scripts/contentbrowser.js"></script>
 </div>

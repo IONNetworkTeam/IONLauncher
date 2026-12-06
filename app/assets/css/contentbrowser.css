@@ -1,0 +1,99 @@
+/*
+ * The mod browser (scripts/contentbrowser.js): a big .dlg card with tabs per kind, a search bar and
+ * a scrolling list of Modrinth projects. Built on dialog.css (info tone); only what that lacks
+ * lives here. The entry buttons in the Mods tab take the release's accent (--acc, slices.css).
+ */
+
+/* The entry points in the settings Mods tab */
+#settingsContainer .ws-mod-actions{display:flex;align-items:center;gap:8px}
+#settingsContainer .ws-mod-actions #settingsDropinFileSystemButton{margin:0}
+#settingsContainer .btn.btn-accent{border-color:color-mix(in srgb,var(--acc,#7777DF) 60%,transparent);background:color-mix(in srgb,var(--acc,#7777DF) 16%,transparent)}
+#settingsContainer .btn.btn-accent:hover{border-color:var(--acc-text,#B7B5FC);background:color-mix(in srgb,var(--acc,#7777DF) 28%,transparent)}
+
+.cb-card{width:880px;height:min(760px,100%);padding-bottom:16px}
+.cb-top{display:flex;flex-shrink:0;align-items:center;justify-content:space-between}
+.cb-close{display:flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:9px;background:none;color:rgba(255,255,255,.55);cursor:pointer;transition:background .2s,color .2s}
+.cb-close:hover{background:rgba(255,255,255,.08);color:#fff}
+.cb-close:focus-visible{outline:2px solid rgba(255,255,255,.6);outline-offset:2px}
+.cb-close svg{width:18px;height:18px}
+.cb-title{margin-top:14px}
+
+/* Minecraft version · loader · source */
+.cb-target{display:flex;flex-shrink:0;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0 0;font:500 10.5px 'Geist Mono',ui-monospace,monospace;letter-spacing:.08em;color:rgba(255,255,255,.55)}
+.cb-target span{padding:3px 8px;border-radius:6px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.cb-target .cb-source{background:none;box-shadow:none;color:rgba(255,255,255,.35)}
+
+/* Kind tabs: a segmented control with a lit underline in the tone */
+.cb-tabs{display:flex;flex-shrink:0;gap:4px;margin-top:16px;padding:4px;border-radius:12px;background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}
+.cb-tab{position:relative;flex:1;height:34px;border:0;border-radius:9px;background:none;font:600 13px 'Geist',system-ui,sans-serif;color:rgba(255,255,255,.55);cursor:pointer;transition:background .2s,color .2s}
+.cb-tab:hover:not(:disabled){color:#fff;background:rgba(255,255,255,.05)}
+.cb-tab:focus-visible{outline:2px solid rgba(255,255,255,.6);outline-offset:-2px}
+.cb-tab.is-on{background:rgba(var(--t-rgb),.16);box-shadow:inset 0 0 0 1px rgba(var(--t-rgb),.45);color:#fff}
+.cb-tab.is-on::after{content:'';position:absolute;left:30%;right:30%;bottom:-1px;height:2px;border-radius:2px;background:var(--t-hi);box-shadow:0 0 10px rgba(var(--t-rgb),.9)}
+.cb-tab:disabled{opacity:.35;cursor:default}
+
+/* Search and sort */
+.cb-bar{display:flex;flex-shrink:0;gap:8px;margin-top:12px}
+.cb-search{position:relative;flex:1}
+.cb-search svg{position:absolute;left:12px;top:50%;width:16px;height:16px;transform:translateY(-50%);color:rgba(255,255,255,.4);pointer-events:none}
+.cb-search .dlg-input{margin:0;padding-left:36px}
+.cb-search .dlg-input::-webkit-search-cancel-button{filter:invert(1) opacity(.5)}
+.cb-sort{height:38px;padding:0 30px 0 12px;border:0;border-radius:10px;outline:none;background:rgba(255,255,255,.05) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff99' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center/14px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);font:500 13px 'Geist',system-ui,sans-serif;color:#fff;-webkit-appearance:none;appearance:none;cursor:pointer}
+.cb-sort:focus{box-shadow:inset 0 0 0 1px var(--t-hi),0 0 0 3px rgba(var(--t-rgb),.22)}
+.cb-sort option{background:#181a22;color:#fff}
+
+/* Results */
+.cb-list{flex:1 1 auto;margin-top:12px}
+.cb-row{display:flex;flex-shrink:0;flex-direction:column;border-radius:10px;transition:background .2s;animation:cb-in .35s cubic-bezier(.2,.8,.3,1) both}
+.cb-row:hover,.cb-row.is-open{background:rgba(255,255,255,.04)}
+.cb-row-head{display:flex;align-items:center;gap:14px;min-height:64px;padding:10px 12px;box-sizing:border-box}
+.cb-icon{width:44px;height:44px;border-radius:10px;image-rendering:auto}
+.cb-icon.is-blank{display:block;background:linear-gradient(135deg,rgba(var(--t-rgb),.25),rgba(255,255,255,.04))}
+.cb-row .dlg-row-title{font-size:14px;color:#fff}
+.cb-row .dlg-row-title a{color:inherit;text-decoration:none}
+.cb-row .dlg-row-title a:hover{text-decoration:underline;text-underline-offset:2px}
+.cb-by{font-weight:400;font-size:12px;color:rgba(255,255,255,.45)}
+.cb-act{display:flex;flex-shrink:0;align-items:center}
+.cb-act .dlg-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px}
+
+/* Install + version caret, joined */
+.cb-split{display:inline-flex}
+.cb-split .dlg-btn{box-shadow:none}
+.cb-split [data-install]{border-radius:8px 0 0 8px}
+.cb-split .cb-caret{width:28px;padding:0;border-left:1px solid rgba(0,0,0,.25);border-radius:0 8px 8px 0}
+.cb-caret svg{width:14px;height:14px;transition:transform .2s}
+.cb-row.is-open .cb-caret svg{transform:rotate(180deg)}
+
+/* What an install did */
+.cb-note{margin:-4px 12px 10px 70px;padding:8px 11px;border-radius:9px;background:rgba(37,171,144,.1);box-shadow:inset 0 0 0 1px rgba(37,171,144,.25);font-size:12px;line-height:1.55;color:rgba(255,255,255,.7)}
+.cb-note strong{font-weight:600;color:#fff}
+.cb-note[data-tone=warn]{background:rgba(217,154,43,.1);box-shadow:inset 0 0 0 1px rgba(217,154,43,.3)}
+.cb-note[data-tone=bad]{background:rgba(222,78,69,.1);box-shadow:inset 0 0 0 1px rgba(222,78,69,.3);color:#F08A84}
+.cb-note[hidden]{display:none}
+
+/* Version picker */
+.cb-versions{display:flex;flex-direction:column;gap:2px;max-height:240px;margin:0 12px 10px 70px;padding:4px;overflow-y:auto;border-radius:10px;background:rgba(0,0,0,.2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+.cb-versions[hidden]{display:none}
+.cb-versions::-webkit-scrollbar{width:6px}
+.cb-versions::-webkit-scrollbar-thumb{border:2px solid transparent;border-radius:999px;background:rgba(255,255,255,.18) padding-box}
+.cb-version{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 10px;border-radius:7px}
+.cb-version:hover{background:rgba(255,255,255,.04)}
+.cb-version-name{flex:1;min-width:0;overflow:hidden;font-size:12.5px;white-space:nowrap;text-overflow:ellipsis;color:rgba(255,255,255,.85)}
+.cb-version-date{font:500 10.5px 'Geist Mono',ui-monospace,monospace;color:rgba(255,255,255,.4)}
+.cb-version .dlg-pill{padding:2px 7px}
+.cb-version .dlg-pill[data-type=alpha]{background:rgba(222,78,69,.12);box-shadow:inset 0 0 0 1px rgba(222,78,69,.3);color:#F08A84}
+
+/* Loading, empty and error lines */
+.cb-more,.cb-empty{display:flex;flex-shrink:0;align-items:center;justify-content:center;gap:10px;min-height:56px;padding:8px;font-size:12.5px;color:rgba(255,255,255,.5)}
+.cb-more.is-error{color:#F08A84}
+.cb-spin{flex-shrink:0;width:12px;height:12px;border:2px solid rgba(255,255,255,.18);border-top-color:var(--t-hi);border-radius:50%;animation:cb-spin .8s linear infinite}
+
+.cb-foot{font-size:12px;color:rgba(255,255,255,.4)}
+
+@keyframes cb-spin{to{transform:rotate(360deg)}}
+@keyframes cb-in{from{opacity:0;transform:translateY(6px)}}
+
+@media (prefers-reduced-motion: reduce){
+    .cb-row{animation:none}
+    .cb-spin{animation-duration:2s}
+}
