@@ -55,10 +55,15 @@ test('every IONSocial text exists in English and in German', () => {
     assert.deepEqual(placeholders(lang.js.friends.social.partySize), ['max', 'n'])
 })
 
-test('German holds friends texts only, each one English has, with the same placeholders', () => {
+// The inbox (notices.js) is the same social surface as friends, and its rows come worded in the
+// launcher's language by the network, so its frame is translated with them.
+const SOCIAL_KEY = k => k.startsWith('js.friends.') || k.startsWith('ejs.friends.') || k.startsWith('ejs.settings.friends.') ||
+    k.startsWith('js.notices.') || /^ejs\.frame\.inbox/.test(k)
+
+test('German holds friends and inbox texts only, each one English has, with the same placeholders', () => {
     const en = new Set(keys(lang))
     for(const k of keys(de)){
-        assert.ok(k.startsWith('js.friends.') || k.startsWith('ejs.friends.') || k.startsWith('ejs.settings.friends.'), `not a friends key: ${k}`)
+        assert.ok(SOCIAL_KEY(k), `not a friends or inbox key: ${k}`)
         assert.ok(en.has(k), `German-only key: ${k}`)
         const get = (t, p) => p.split('.').reduce((o, x) => o[x], t)
         assert.deepEqual(placeholders(get(de, k)), placeholders(get(lang, k)), `placeholders of ${k}`)

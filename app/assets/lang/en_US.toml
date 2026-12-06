@@ -12,6 +12,9 @@ newsErrorNoneSpan = "No News"
 accountButton = "Manage accounts"
 
 [ejs.frame]
+inbox = "Inbox"
+inboxReadAll = "Mark all read"
+inboxAll = "All notifications"
 navLabel = "Launcher"
 peekOpen = "Open →"
 signedIn = "Microsoft · signed in"
@@ -300,6 +303,21 @@ checking = "Checking for News"
 loading = "Loading game.."
 joining = "Sailing to Westeros!"
 joined = "Exploring the Realm!"
+
+[js.notices]
+unread = "{n} unread"
+empty = "Nothing new"
+emptyText = "Friend requests, invites, challenge results and news about your clips land here."
+loading = "Loading…"
+signIn = "Sign in with your Minecraft account to see your notifications."
+unavailable = "Notifications are unavailable right now."
+accepted = "Accepted"
+declined = "Declined"
+expired = "Expired"
+justNow = "just now"
+minutesAgo = "{n} min ago"
+hoursAgo = "{n} h ago"
+daysAgo = "{n} d ago"
 
 [js.shell]
 newCount = "{n} new"

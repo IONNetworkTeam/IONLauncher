@@ -45,6 +45,13 @@
         <img src="assets/images/ion/gold_ingot.png" alt="">
         <span id="frameCoinsValue">0</span>
     </a>
+    <%# The inbox (notices.js): the network's notification center, the same one the website and the game read. %>
+    <div class="tb-gear-wrap app-no-drag">
+        <button id="noticeButton" class="tb-icon tb-bell" aria-haspopup="dialog" aria-expanded="false" aria-label="<%= lang('frame.inbox') %>" title="<%= lang('frame.inbox') %>">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5 12 13l8.5-6.5"/></svg>
+        </button>
+        <span id="noticeBadge" class="tb-count hidden" aria-hidden="true"></span>
+    </div>
     <div id="image_seal_container" class="tb-gear-wrap app-no-drag">
         <button id="settingsMediaButton" class="tb-icon" aria-label="<%= lang('landing.settingsTooltip') %>" aria-pressed="false">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M10.3 3.6a1.7 1.7 0 0 1 3.4 0l.2 1a1.7 1.7 0 0 0 2.5 1l.9-.5a1.7 1.7 0 0 1 2.4 2.4l-.5.9a1.7 1.7 0 0 0 1 2.5l1 .2a1.7 1.7 0 0 1 0 3.4l-1 .2a1.7 1.7 0 0 0-1 2.5l.5.9a1.7 1.7 0 0 1-2.4 2.4l-.9-.5a1.7 1.7 0 0 0-2.5 1l-.2 1a1.7 1.7 0 0 1-3.4 0l-.2-1a1.7 1.7 0 0 0-2.5-1l-.9.5a1.7 1.7 0 0 1-2.4-2.4l.5-.9a1.7 1.7 0 0 0-1-2.5l-1-.2a1.7 1.7 0 0 1 0-3.4l1-.2a1.7 1.7 0 0 0 1-2.5l-.5-.9a1.7 1.7 0 0 1 2.4-2.4l.9.5a1.7 1.7 0 0 0 2.5-1z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -70,6 +77,14 @@
             </button>
         </div>
     <% } %>
+</div>
+<div id="noticeMenu" class="am nm" role="dialog" aria-hidden="true" aria-label="<%= lang('frame.inbox') %>">
+    <div class="nm-head">
+        <span class="nm-title"><%= lang('frame.inbox') %> <span class="nm-unread"></span></span>
+        <button class="nm-link" data-read-all hidden><%= lang('frame.inboxReadAll') %></button>
+    </div>
+    <div class="nm-list" aria-live="polite"></div>
+    <button class="nm-foot" data-all><%= lang('frame.inboxAll') %></button>
 </div>
 <div id="accountMenu" class="am" role="menu" aria-hidden="true">
     <div class="am-me">

@@ -6,7 +6,7 @@
  *   → {type: "auth", ticket}                    ← {type: "auth_ok"} | {type: "auth_error", message}
  *   → {type: "subscribe", channel: "user:notifications"}
  *   → {type: "ping"} every 30 s                 ← {type: "pong"}
- *   ← {channel: "user:notifications", data: {type: "friends" | "party", event, …}}
+ *   ← {channel: "user:notifications", data: {type: "friends" | "party" | "notification", event, …}}
  *
  * Frames whose `data.type` is "friends" or "party" are dispatched by `event`. The two types share
  * the names `invite` and `invite_expired`, so the caller tells them apart by `data.type`
@@ -24,7 +24,9 @@ const CHANNEL = 'user:notifications'
 /** The events dispatched, per `data.type`. A Map, so a type such as "__proto__" finds nothing. */
 const EVENTS = new Map([
     ['friends', new Set(['presence', 'request', 'request_resolved', 'friend_added', 'friend_removed', 'invite', 'invite_expired'])],
-    ['party', new Set(['invite', 'invite_expired', 'updated', 'disbanded', 'follow'])]
+    ['party', new Set(['invite', 'invite_expired', 'updated', 'disbanded', 'follow'])],
+    // The notification center: no words, just what moved and the unread count (index.js re-reads).
+    ['notification', new Set(['new', 'changed', 'removed', 'read'])]
 ])
 
 const silent = { info(){}, warn(){}, error(){} }

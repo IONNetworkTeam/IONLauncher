@@ -173,3 +173,23 @@ roleLeader = "Leiter"
 roleOfficer = "Offizier"
 addFriend = "Als Freund hinzufügen"
 requested = "Angefragt"
+
+[ejs.frame]
+inbox = "Postfach"
+inboxReadAll = "Alle als gelesen markieren"
+inboxAll = "Alle Benachrichtigungen"
+
+[js.notices]
+unread = "{n} ungelesen"
+empty = "Nichts Neues"
+emptyText = "Freundschaftsanfragen, Einladungen, Challenge-Ergebnisse und Neues zu deinen Clips landen hier."
+loading = "Wird geladen…"
+signIn = "Melde dich mit deinem Minecraft-Konto an, um deine Benachrichtigungen zu sehen."
+unavailable = "Benachrichtigungen sind gerade nicht verfügbar."
+accepted = "Angenommen"
+declined = "Abgelehnt"
+expired = "Abgelaufen"
+justNow = "gerade eben"
+minutesAgo = "vor {n} Min."
+hoursAgo = "vor {n} Std."
+daysAgo = "vor {n} T."

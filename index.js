@@ -2,7 +2,7 @@ const remoteMain = require('@electron/remote/main')
 remoteMain.initialize()
 
 // Requirements
-const { app, BrowserWindow, ipcMain, Menu, safeStorage, screen, session, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, Notification, safeStorage, screen, session, shell } = require('electron')
 const autoUpdater                       = require('electron-updater').autoUpdater
 const ejse                              = require('ejs-electron')
 const fs                                = require('fs')
@@ -299,7 +299,7 @@ function createWindow() {
     remoteMain.enable(win.webContents)
     WebAuth.init(win)
     // The friends system (app/assets/js/friends): registers its IPC handlers once.
-    Friends.init({ app, ipcMain, BrowserWindow, safeStorage, webAuth: WebAuth, web: Web, appDir: path.join(__dirname, 'app'), host: win, logger: LoggerUtil.getLogger('Friends') })
+    Friends.init({ app, ipcMain, BrowserWindow, safeStorage, webAuth: WebAuth, web: Web, appDir: path.join(__dirname, 'app'), host: win, logger: LoggerUtil.getLogger('Friends'), Notification })
     startWallpapers(win)
 
     const data = {

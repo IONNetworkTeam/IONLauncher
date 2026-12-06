@@ -20,6 +20,8 @@
  * @module friends/api
  */
 const BASE = '/api/launcher/friends'
+/** The notification center (the inbox the website, the game and the mails share), same session. */
+const NOTICES = '/api/launcher/notifications'
 const seg = encodeURIComponent
 
 const silent = { info(){}, warn(){}, error(){}, debug(){} }
@@ -33,9 +35,9 @@ const silent = { info(){}, warn(){}, error(){}, debug(){} }
  */
 function createFriendsApi({ fetchJson, session, account, logger = silent }){
 
-    async function send(method, path, body, bearer){
+    async function send(method, path, body, bearer, base = BASE){
         try {
-            const res = await fetchJson(BASE + path, { method, body, bearer })
+            const res = await fetchJson(base + path, { method, body, bearer })
             logger.debug(`Friends: ${method} ${path || '/'} → ${res.status}${res.code ? ` ${res.code}` : ''}`)
             return res
         } catch(err) {
@@ -52,11 +54,11 @@ function createFriendsApi({ fetchJson, session, account, logger = silent }){
         return out
     }
 
-    async function call(method, path, body){
+    async function call(method, path, body, base = BASE){
         const acc = account()
         const first = await session.ensure(acc)
         if(!first.token) return { ok: false, status: 0, code: 'NO_SESSION', reason: first.reason ?? 'invalid', error: null }
-        let res = await send(method, path, body, first.token)
+        let res = await send(method, path, body, first.token, base)
         // The gate in front of the site answered, not the route: the session is fine, the site is not reachable this way.
         if(res.status === 401 && res.gate) return { ok: false, status: 401, code: 'GATE', error: null, data: null }
         if(res.status === 401){
@@ -64,7 +66,7 @@ function createFriendsApi({ fetchJson, session, account, logger = silent }){
             session.invalidate(acc.uuid)
             const again = await session.ensure(acc)
             if(!again.token) return { ok: false, status: 0, code: 'NO_SESSION', reason: again.reason ?? 'invalid', error: null }
-            res = await send(method, path, body, again.token)
+            res = await send(method, path, body, again.token, base)
             if(res.status === 401) return { ok: false, status: 401, code: 'NO_SESSION', reason: 'refused', error: res.error ?? null }
         }
         return shape(res)
@@ -98,6 +100,18 @@ function createFriendsApi({ fetchJson, session, account, logger = silent }){
         dismissInvite: uuid => call('POST', `/invites/${seg(uuid)}/dismiss`),
         /** @param {{state: 'idle'|'playing'|'gone', release?: string}} presence */
         putPresence: presence => call('PUT', '/me/presence', presence),
+
+        /** The inbox, newest first: `{items, unread, nextBefore}`, worded in `lang` ('en' or 'de'). */
+        notices: (before, lang = 'en') => call('GET', `?lang=${lang}&limit=20${before ? `&before=${before}` : ''}`, undefined, NOTICES),
+        /** `{unread}`. */
+        noticeCount: () => call('GET', '/count', undefined, NOTICES),
+        /** One notification, for a desktop notice raised from a socket frame. */
+        notice: (id, lang = 'en') => call('GET', `/${id}?lang=${lang}`, undefined, NOTICES),
+        /** `ids` or `'all'`; answers `{unread}`. */
+        noticeRead: ids => call('POST', '/read', ids === 'all' ? { all: true } : { ids }, NOTICES),
+        /** `{notification, unread}`, or the refusal's sentence. */
+        noticeAct: (id, action, lang = 'en') => call('POST', `/${id}/act?lang=${lang}`, { action }, NOTICES),
+        noticeRemove: id => call('DELETE', `/${id}`, undefined, NOTICES),
         /** `{ticket, expiresIn}` for the live channel; single use, fetched right before connecting. */
         wsTicket: () => call('POST', '/ws-ticket'),
         /** `PartyResponse{party: PartyView|null, invites: [PartyInviteView]}`: my party and the invites addressed to me. */

@@ -47,6 +47,8 @@ const { createFriendsApi } = require('./api')
 const { createPresence } = require('./presence')
 const { createLiveChannel } = require('./live')
 const { createPartyHandlers } = require('./party')
+const { createNotices } = require('./notices')
+const LangLoader = require('../langloader')
 const { cleanSettingsPatch, cleanSort } = require('../friendsmodel')
 
 const SESSION_FILE = 'friends-session.bin'
@@ -63,7 +65,7 @@ let friendsWin = null
  * frame's own `event` key can never override it.
  */
 function rendererMessage(event, frame){
-    const name = frame?.type === 'party' ? `party_${event}` : event
+    const name = frame?.type === 'party' ? `party_${event}` : frame?.type === 'notification' ? `notice_${event}` : event
     return { ...frame, event: name }
 }
 
@@ -78,8 +80,9 @@ function rendererMessage(event, frame){
  * @param {string} deps.appDir The `app` directory, for friends.ejs.
  * @param {Electron.BrowserWindow} deps.host The launcher window, where Join and Challenge run.
  * @param {Object} deps.logger
+ * @param {typeof Electron.Notification} [deps.Notification] For desktop notices; none are raised without it.
  */
-function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, host, logger }){
+function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, host, logger, Notification = null }){
     hostWin = host
     if(initialised) return
     initialised = true
@@ -158,6 +161,32 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
         if(res.ok) broadcast('view', { view: res.data })
     }
 
+    // The notification center rides on the same session and socket (notices.js).
+    const notices = createNotices({
+        api,
+        broadcast: payload => {
+            for(const w of BrowserWindow.getAllWindows()){
+                if(!w.isDestroyed()) w.webContents.send('notices:event', payload)
+            }
+        },
+        isBackground: () => !BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && w.isFocused()),
+        raise: (notice, onClick) => {
+            if(!Notification?.isSupported?.()) return
+            const n = new Notification({ title: notice.title, body: notice.body ?? '', silent: false })
+            n.on('click', onClick)
+            n.show()
+        },
+        focus: () => {
+            const w = hostWin && !hostWin.isDestroyed() ? hostWin : null
+            if(!w) return
+            if(w.isMinimized()) w.restore()
+            w.show()
+            w.focus()
+        },
+        lang: LangLoader.pickLanguage(LangLoader.systemLocale()) === 'de_DE' ? 'de' : 'en',
+        logger
+    })
+
     const presence = createPresence({
         put: p => api.putPresence(p).then(note),
         logger
@@ -168,6 +197,7 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
         poll: () => { refreshParty(); return api.presence().then(note) },
         url: web.url.replace(/^http/, 'ws') + '/api/launcher/friends/ws',
         onEvent: (event, frame) => {
+            if(frame?.type === 'notification'){ notices.onFrame(frame).catch(err => logger.warn('Notices: frame not handled.', err)); return }
             const msg = rendererMessage(event, frame)
             if(msg.event.startsWith('party_')) partyEpoch++
             logger.info(`Friends: ${msg.event} pushed.`)
@@ -187,7 +217,7 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
     async function start(){
         if(!account) return
         const first = await view()
-        if(first.ok){ broadcast('view', { view: first.data }); refreshParty() }
+        if(first.ok){ broadcast('view', { view: first.data }); refreshParty(); notices.refreshCount().catch(() => {}) }
         if(!account || first.code === 'NO_SESSION' || first.code === 'GATE') return
         presence.start()
         live.start()
@@ -211,6 +241,7 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
             lastView = null
             partyEpoch++
             broadcast('party', { party: null, invites: [] })
+            notices.reset()
         }
         account = clean
         if(switched || !status.session) start().catch(err => logger.warn('Friends did not start.', err))
@@ -314,6 +345,7 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
     const badUuid = () => ({ ok: false, status: 400, code: 'BAD_REQUEST', error: null })
     Object.assign(handlers, party)
     for(const [name, fn] of Object.entries(handlers)) ipcMain.handle(`friends:${name}`, fn)
+    for(const [name, fn] of Object.entries(notices.handlers)) ipcMain.handle(`notices:${name}`, fn)
 
     // Best effort: the server forgets a silent launcher after 90 s anyway.
     app.on('before-quit', () => { if(account) presence.gone().catch(() => {}) })
