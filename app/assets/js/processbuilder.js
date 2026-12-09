@@ -809,6 +809,12 @@ class ProcessBuilder {
                         }
 
                     }
+
+                    // Minecraft 26.x points java.library.path at ${natives_directory}/java
+                    // instead of ${natives_directory}, so the files extracted above are not
+                    // found there. Put the natives jar on the classpath like the vanilla
+                    // launcher does, so LWJGL can extract the libraries itself.
+                    libs[lib.name] = to
                 }
                 // No natives
                 else {
