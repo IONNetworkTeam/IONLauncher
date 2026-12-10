@@ -154,9 +154,9 @@ jobs:
           echo "BUILD_DATE=$(date +'%Y-%m-%d %H:%M:%S %Z')" >> $GITHUB_ENV
           echo "TOTAL_FILES=$(find artifacts -type f | wc -l)" >> $GITHUB_ENV
 
-          win_files=$(find artifacts/dist-win -type f 2>/dev/null | wc -l || echo "0")
-          linux_files=$(find artifacts/dist-linux -type f 2>/dev/null | wc -l || echo "0")
-          mac_files=$(find artifacts/dist-mac -type f 2>/dev/null | wc -l || echo "0")
+          win_files=$(if [ -d artifacts/dist-win ]; then find artifacts/dist-win -type f | wc -l; else echo 0; fi)
+          linux_files=$(if [ -d artifacts/dist-linux ]; then find artifacts/dist-linux -type f | wc -l; else echo 0; fi)
+          mac_files=$(if [ -d artifacts/dist-mac ]; then find artifacts/dist-mac -type f | wc -l; else echo 0; fi)
 
 
 
