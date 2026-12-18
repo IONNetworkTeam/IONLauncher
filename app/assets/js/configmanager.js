@@ -104,7 +104,9 @@ const DEFAULT_CONFIG = {
             dataDirectory: dataPath,
             friends: true,
             nativeFrame: false,
-            reduceMotion: false
+            reduceMotion: false,
+            /** The friends window's sort: online, az, za, longest or recent (friendsmodel.js SORTS). */
+            friendsSort: 'online'
         }
     },
     newsCache: {
@@ -1200,4 +1202,21 @@ exports.getReduceMotion = function(def = false){
  */
 exports.setReduceMotion = function(enabled){
     config.settings.launcher.reduceMotion = !!enabled
+}
+
+/**
+ * How the friends window sorts friends. Kept here, not on the website: the in-game sort is a
+ * separate setting.
+ *
+ * @returns {string} online, az, za, longest or recent.
+ */
+exports.getFriendsSort = function(){
+    return config.settings.launcher.friendsSort ?? DEFAULT_CONFIG.settings.launcher.friendsSort
+}
+
+/**
+ * @param {string} sort online, az, za, longest or recent (checked by the friends system).
+ */
+exports.setFriendsSort = function(sort){
+    config.settings.launcher.friendsSort = sort
 }

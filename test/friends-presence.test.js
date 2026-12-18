@@ -75,3 +75,60 @@ test('a failing put never throws out of the beat', async () => {
     await flush()
     assert.equal(p.running, true)
 })
+
+function socketHarness(){
+    const rest = []
+    const socket = []
+    let up = false
+    const c = clock()
+    const p = createPresence({
+        put: async body => { rest.push(body); return { ok: true, status: 204 } },
+        send: body => { if(!up) return false; socket.push(body); return true },
+        setInterval: c.setInterval, clearInterval: c.clearInterval
+    })
+    return { p, rest, socket, c, setUp: v => { up = v } }
+}
+
+test('beats go over the socket while it takes them, and over REST otherwise', async () => {
+    const h = socketHarness()
+    h.p.start(); await flush()
+    assert.deepEqual(h.rest, [{ state: 'idle' }])
+
+    h.setUp(true)
+    h.p.channelChanged(); await flush()
+    h.p.set('playing', 'pack_1'); await flush()
+    h.c.tick(); await flush()
+    assert.deepEqual(h.socket, [{ state: 'idle' }, { state: 'playing', release: 'pack_1' }, { state: 'playing', release: 'pack_1' }])
+    assert.equal(h.rest.length, 1)
+
+    h.setUp(false)
+    h.p.channelChanged(); await flush()
+    assert.deepEqual(h.rest.at(-1), { state: 'playing', release: 'pack_1' })
+    assert.equal(h.socket.length, 3)
+})
+
+test('a channel change before start or after stop sends nothing', async () => {
+    const h = socketHarness()
+    h.setUp(true)
+    h.p.channelChanged(); await flush()
+    h.p.start(); await flush()
+    h.p.stop()
+    h.p.channelChanged(); await flush()
+    assert.deepEqual(h.socket, [{ state: 'idle' }])
+    assert.deepEqual(h.rest, [])
+})
+
+test('gone goes over the socket when it can, else over REST', async () => {
+    const a = socketHarness()
+    a.setUp(true)
+    a.p.start(); await flush()
+    await a.p.gone()
+    assert.deepEqual(a.socket.at(-1), { state: 'gone' })
+    assert.deepEqual(a.rest, [])
+
+    const b = socketHarness()
+    b.p.start(); await flush()
+    await b.p.gone()
+    assert.deepEqual(b.rest.at(-1), { state: 'gone' })
+    assert.deepEqual(b.socket, [])
+})

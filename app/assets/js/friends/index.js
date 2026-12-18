@@ -9,7 +9,10 @@
  *   friends:signOut uuid                                       an account was removed
  *   friends:view                                               the whole FriendsView
  *   friends:request name · friends:accept uuid · friends:decline uuid · friends:remove uuid
- *   friends:block uuid · friends:unblock uuid · friends:settings patch
+ *   friends:cancelRequest uuid                                 withdraw my own outgoing request
+ *   friends:block uuid · friends:unblock uuid · friends:settings patch · friends:getSettings
+ *   friends:clanMembers                                        my clan and its members, with presence
+ *   friends:prefs [patch]                                      the window's local choices (sort); the launcher window keeps them in its config
  *   friends:join uuid, inGame · friends:invite uuid · friends:dismissInvite uuid
  *   friends:presence {state, release}                          what the launcher is doing (presence.js)
  *   friends:poll                                               the presence poll, now (a window opened)
@@ -20,12 +23,13 @@
  *   friends:windowNote scope, text                             from the launcher window: forwarded to the friends window as a `note` event
  *   friends:party · friends:partyCreate · friends:partyInvite uuid · friends:partyAccept partyId
  *   friends:partyDecline partyId · friends:partyLeave · friends:partyKick uuid · friends:partyPromote uuid
+ *   friends:partyDisband · friends:partyWarp                   leader only; warp answers {moved, keptBack}
  *   friends:partyFollow                                        a JoinResult, like friends:join
  *
  * Main → renderer (`friends:event`, to every window): `{event, ...payload}` for the pushed events
  * of the contract (presence, request, request_resolved, friend_added, friend_removed, invite,
  * invite_expired), `snapshot` {friends} from the presence poll, `view` {view} after a change made
- * here, `status` {session, live, reason}, `window` {open} and `releases` {releases}. The launcher
+ * here, `status` {session, live, reason}, `window` {open}, `releases` {releases} and `prefs` {prefs}. The launcher
  * window alone gets `friends:do` {op, uuid} for a Join, Challenge or Follow pressed in the friends window.
  * `party` {party, invites} follows every party answer, the start and each poll; the pushed party frames
  * arrive as party_invite, party_invite_expired, party_updated, party_disbanded and party_follow.
@@ -43,6 +47,9 @@ const { createFriendsApi } = require('./api')
 const { createPresence } = require('./presence')
 const { createLiveChannel } = require('./live')
 const { createPartyHandlers } = require('./party')
+const { createNotices } = require('./notices')
+const LangLoader = require('../langloader')
+const { cleanSettingsPatch, cleanSort } = require('../friendsmodel')
 
 const SESSION_FILE = 'friends-session.bin'
 const NAME = /^[A-Za-z0-9_]{3,16}$/
@@ -58,7 +65,7 @@ let friendsWin = null
  * frame's own `event` key can never override it.
  */
 function rendererMessage(event, frame){
-    const name = frame?.type === 'party' ? `party_${event}` : event
+    const name = frame?.type === 'party' ? `party_${event}` : frame?.type === 'notification' ? `notice_${event}` : event
     return { ...frame, event: name }
 }
 
@@ -73,8 +80,9 @@ function rendererMessage(event, frame){
  * @param {string} deps.appDir The `app` directory, for friends.ejs.
  * @param {Electron.BrowserWindow} deps.host The launcher window, where Join and Challenge run.
  * @param {Object} deps.logger
+ * @param {typeof Electron.Notification} [deps.Notification] For desktop notices; none are raised without it.
  */
-function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, host, nativeFrame = false, logger }){
+function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, host, nativeFrame = false, logger, Notification = null }){
     hostWin = host
     if(initialised) return
     initialised = true
@@ -104,6 +112,8 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
     let account = null
     let lastView = null
     let releases = []
+    /** The friends window's local choices, owned by the launcher window's config (friends.js hands them in). */
+    let prefs = { sort: 'online' }
     let status = { session: false, live: false, reason: null }
 
     const api = createFriendsApi({ fetchJson: webAuth.fetchJson, session, account: () => account, logger })
@@ -151,8 +161,36 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
         if(res.ok) broadcast('view', { view: res.data })
     }
 
+    // The notification center rides on the same session and socket (notices.js).
+    const notices = createNotices({
+        api,
+        broadcast: payload => {
+            for(const w of BrowserWindow.getAllWindows()){
+                if(!w.isDestroyed()) w.webContents.send('notices:event', payload)
+            }
+        },
+        isBackground: () => !BrowserWindow.getAllWindows().some(w => !w.isDestroyed() && w.isFocused()),
+        raise: (notice, onClick) => {
+            if(!Notification?.isSupported?.()) return
+            const n = new Notification({ title: notice.title, body: notice.body ?? '', silent: false })
+            n.on('click', onClick)
+            n.show()
+        },
+        focus: () => {
+            const w = hostWin && !hostWin.isDestroyed() ? hostWin : null
+            if(!w) return
+            if(w.isMinimized()) w.restore()
+            w.show()
+            w.focus()
+        },
+        lang: LangLoader.pickLanguage(LangLoader.systemLocale()) === 'de_DE' ? 'de' : 'en',
+        logger
+    })
+
     const presence = createPresence({
         put: p => api.putPresence(p).then(note),
+        // `live` is created next; a beat only goes out after start(), when it exists.
+        send: p => live.sendPresence(p),
         logger
     })
 
@@ -161,6 +199,7 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
         poll: () => { refreshParty(); return api.presence().then(note) },
         url: web.url.replace(/^http/, 'ws') + '/api/launcher/friends/ws',
         onEvent: (event, frame) => {
+            if(frame?.type === 'notification'){ notices.onFrame(frame).catch(err => logger.warn('Notices: frame not handled.', err)); return }
             const msg = rendererMessage(event, frame)
             if(msg.event.startsWith('party_')) partyEpoch++
             logger.info(`Friends: ${msg.event} pushed.`)
@@ -168,6 +207,7 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
         },
         onSnapshot: friends => broadcast('snapshot', { friends }),
         onStatus: up => setStatus({ live: up }),
+        onPresence: () => presence.channelChanged(),
         logger
     })
 
@@ -180,7 +220,7 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
     async function start(){
         if(!account) return
         const first = await view()
-        if(first.ok){ broadcast('view', { view: first.data }); refreshParty() }
+        if(first.ok){ broadcast('view', { view: first.data }); refreshParty(); notices.refreshCount().catch(() => {}) }
         if(!account || first.code === 'NO_SESSION' || first.code === 'GATE') return
         presence.start()
         live.start()
@@ -204,6 +244,7 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
             lastView = null
             partyEpoch++
             broadcast('party', { party: null, invites: [] })
+            notices.reset()
         }
         account = clean
         if(switched || !status.session) start().catch(err => logger.warn('Friends did not start.', err))
@@ -228,15 +269,22 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
         request: (_e, name) => NAME.test(String(name)) ? mutate(api.sendRequest)(String(name)) : { ok: false, status: 400, code: 'BAD_NAME', error: null },
         accept: (_e, uuid) => guard(uuid) ? mutate(api.accept)(uuid) : badUuid(),
         decline: (_e, uuid) => guard(uuid) ? mutate(api.decline)(uuid) : badUuid(),
+        cancelRequest: (_e, uuid) => guard(uuid) ? mutate(api.cancelRequest)(uuid) : badUuid(),
         remove: (_e, uuid) => guard(uuid) ? mutate(api.remove)(uuid) : badUuid(),
         block: (_e, uuid) => guard(uuid) ? mutate(api.block)(uuid) : badUuid(),
         unblock: (_e, uuid) => guard(uuid) ? mutate(api.unblock)(uuid) : badUuid(),
         settings: (_e, patch) => {
-            const clean = {}
-            for(const k of ['showActivity', 'appearOffline', 'allowJoin', 'receiveRequests']){
-                if(typeof patch?.[k] === 'boolean') clean[k] = patch[k]
+            const clean = cleanSettingsPatch(patch)
+            return clean ? mutate(api.settings)(clean) : { ok: false, status: 400, code: 'BAD_REQUEST', error: null }
+        },
+        getSettings: () => api.getSettings().then(note),
+        clanMembers: () => api.clanMembers().then(note),
+        prefs: (_e, patch) => {
+            if(patch && typeof patch === 'object' && 'sort' in patch){
+                const next = { ...prefs, sort: cleanSort(patch.sort) }
+                if(next.sort !== prefs.sort){ prefs = next; broadcast('prefs', { prefs }) }
             }
-            return Object.keys(clean).length ? mutate(api.settings)(clean) : { ok: false, status: 400, code: 'BAD_REQUEST', error: null }
+            return prefs
         },
         join: (_e, uuid, inGame) => guard(uuid) ? api.join(uuid, !!inGame).then(note) : badUuid(),
         invite: (_e, uuid) => guard(uuid) ? api.invite(uuid).then(note) : badUuid(),
@@ -300,6 +348,7 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
     const badUuid = () => ({ ok: false, status: 400, code: 'BAD_REQUEST', error: null })
     Object.assign(handlers, party)
     for(const [name, fn] of Object.entries(handlers)) ipcMain.handle(`friends:${name}`, fn)
+    for(const [name, fn] of Object.entries(notices.handlers)) ipcMain.handle(`notices:${name}`, fn)
 
     // Best effort: the server forgets a silent launcher after 90 s anyway.
     app.on('before-quit', () => { if(account) presence.gone().catch(() => {}) })

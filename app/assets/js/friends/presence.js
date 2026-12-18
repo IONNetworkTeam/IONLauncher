@@ -9,6 +9,11 @@
  * On the network the proxy's own view of the player wins over whatever the launcher says; the
  * heartbeat is what makes "in the launcher" and modpack presence possible.
  *
+ * A beat goes over the live socket when it takes one (`send`, live.js) and over REST (`put`)
+ * otherwise. Whenever the socket starts or stops taking beats, one is sent at once on the new
+ * path: on the socket so the server can tell when it closes, on REST so a dropped socket's
+ * 15 s grace on the server sees the launcher is still here.
+ *
  * @module friends/presence
  */
 const INTERVAL_MS = 30000
@@ -18,12 +23,13 @@ const silent = { info(){}, warn(){}, error(){} }
 /**
  * @param {Object} deps
  * @param {(presence: {state: string, release?: string}) => Promise<{ok: boolean, code?: string}>} deps.put PUT …/me/presence (api.js).
+ * @param {(presence: {state: string, release?: string}) => boolean} [deps.send] The live socket; false when it cannot take the beat.
  * @param {number} [deps.intervalMs]
  * @param {Function} [deps.setInterval]
  * @param {Function} [deps.clearInterval]
  * @param {Object} [deps.logger]
  */
-function createPresence({ put, intervalMs = INTERVAL_MS, setInterval: every = setInterval, clearInterval: stopEvery = clearInterval, logger = silent }){
+function createPresence({ put, send = () => false, intervalMs = INTERVAL_MS, setInterval: every = setInterval, clearInterval: stopEvery = clearInterval, logger = silent }){
     let state = 'idle'
     let release = null
     let timer = null
@@ -38,7 +44,9 @@ function createPresence({ put, intervalMs = INTERVAL_MS, setInterval: every = se
 
     /** One beat; failures are logged once and never retried in a loop: the next beat is 30 s away. */
     function beat(){
-        if(!running || inflight) return inflight ?? Promise.resolve()
+        if(!running) return Promise.resolve()
+        if(send(payload())) return Promise.resolve({ ok: true })
+        if(inflight) return inflight
         inflight = put(payload()).then(res => {
             if(!res.ok && res.code !== 'UNAVAILABLE' && res.code !== 'OFFLINE' && res.code !== 'NO_SESSION') logger.warn(`Presence heartbeat refused (${res.code ?? res.status}).`)
             return res
@@ -72,9 +80,15 @@ function createPresence({ put, intervalMs = INTERVAL_MS, setInterval: every = se
         if(changed && running) beat()
     }
 
+    /** The socket started or stopped taking beats: one now, on whichever path is current. */
+    function channelChanged(){
+        if(running) beat()
+    }
+
     /** Best effort on quit: whatever is in flight is not waited for. */
     function gone(){
         stop()
+        if(send({ state: 'gone' })) return Promise.resolve()
         return put({ state: 'gone' }).catch(() => {})
     }
 
@@ -83,6 +97,7 @@ function createPresence({ put, intervalMs = INTERVAL_MS, setInterval: every = se
         stop,
         set,
         gone,
+        channelChanged,
         get state(){ return state },
         get release(){ return release },
         get running(){ return running }
