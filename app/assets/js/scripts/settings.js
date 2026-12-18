@@ -2310,6 +2310,7 @@ async function prepareSettings(first = false) {
     renderIonAccountTab()
     await prepareJavaTab()
     prepareAboutTab()
+    prepareLabyAddonRow().catch(err => loggerLabyAddon.warn('Could not prepare the LabyMod row.', err))
 }
 
 // Prepare the settings UI on startup.

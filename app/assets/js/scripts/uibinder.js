@@ -116,6 +116,8 @@ async function showMainUI(data){
             if(isLoggedIn){
                 setCurrentView(VIEWS.landing)
                 $(VIEWS.landing).fadeIn(500)
+                // Once the Play view has settled: offer the LabyMod addon if Laby Launcher is here.
+                setTimeout(() => offerLabyAddonOnce().catch(err => loggerLabyAddon.warn('LabyMod addon offer failed.', err)), 3000)
             } else {
                 loginOptionsCancelEnabled(false)
                 loginOptionsViewOnLoginSuccess = VIEWS.ionAccount

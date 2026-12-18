@@ -228,6 +228,18 @@
                 <label class="toggleSwitch"><input type="checkbox" cValue="FriendsEnabled"><span class="toggleSwitchSlider"></span></label>
             </div>
 
+            <%# Shown by settings.js only when LabyMod is installed. %>
+            <div id="settingsLabyModSection" style="display: none;">
+                <div class="gh"><h3><%- lang('settings.labymod.section') %></h3><i></i></div>
+                <div class="row">
+                    <div><div class="rt"><%- lang('settings.labymod.title') %></div><div class="rd" id="settingsLabyModStatus"></div></div>
+                    <div class="ws-mod-actions">
+                        <button id="settingsLabyModRemove" class="btn" style="display: none;"><%- lang('settings.labymod.remove') %></button>
+                        <button id="settingsLabyModInstall" class="btn btn-accent"><%- lang('settings.labymod.install') %></button>
+                    </div>
+                </div>
+            </div>
+
             <div class="gh"><h3><%- lang('settings.sectionStorage') %></h3><i></i></div>
             <div class="ws-block">
                 <div class="rt"><%- lang('settings.dataDirectoryTitle') %></div>

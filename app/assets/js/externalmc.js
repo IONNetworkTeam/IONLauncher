@@ -287,6 +287,7 @@ async function participantFor(choice){
 module.exports = {
     DIRECTIONS,
     DEFAULT_DIRECTION,
+    vanillaCandidates,
     findVanillaDir,
     listMmcInstances,
     resolveFolder,

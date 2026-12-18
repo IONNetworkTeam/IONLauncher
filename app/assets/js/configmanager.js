@@ -117,7 +117,12 @@ const DEFAULT_CONFIG = {
     modConfigurations: [],
     javaConfig: {},
     /** Per-repository GitHub release cache for custom mods: { [owner/repo]: { etag, release, fetchedAt } } */
-    githubReleases: {}
+    githubReleases: {},
+    /** The ION addon for LabyMod (labymod.js): whether the one-time offer was shown, and the release lookup cache. */
+    labymodAddon: {
+        prompted: false,
+        releaseCache: null
+    }
 }
 
 let config = null
@@ -609,6 +614,37 @@ exports.getGithubReleaseCache = function(repo){
 exports.setGithubReleaseCache = function(repo, cache){
     if(config.githubReleases == null) config.githubReleases = {}
     config.githubReleases[repo] = cache
+    exports.save()
+}
+
+/**
+ * Whether the launcher has offered the ION LabyMod addon. The offer is made once, ever.
+ *
+ * @returns {boolean}
+ */
+exports.getLabyModPrompted = function(){
+    return config.labymodAddon?.prompted === true
+}
+
+/**
+ * Remember that the ION LabyMod addon was offered.
+ */
+exports.setLabyModPrompted = function(){
+    if(config.labymodAddon == null) config.labymodAddon = { prompted: false, releaseCache: null }
+    config.labymodAddon.prompted = true
+    exports.save()
+}
+
+/**
+ * The last lookup of the LabyMod addon's GitHub releases, as labymod.fetchRelease returned it.
+ */
+exports.getLabyModReleaseCache = function(){
+    return config.labymodAddon?.releaseCache ?? null
+}
+
+exports.setLabyModReleaseCache = function(cache){
+    if(config.labymodAddon == null) config.labymodAddon = { prompted: false, releaseCache: null }
+    config.labymodAddon.releaseCache = cache
     exports.save()
 }
 
