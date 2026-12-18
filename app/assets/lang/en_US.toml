@@ -884,3 +884,49 @@ neoforge = "NeoForge"
 mod = "Search mods"
 resourcepack = "Search resource packs"
 shader = "Search shader packs"
+
+[js.dropTarget]
+title = "Drop to add to {release}"
+sub = "Each file goes where Minecraft looks for it. Your original stays where it is."
+vanilla = "no mod loader"
+placed = "Copied into {where}."
+replaced = "Copied into {where}, replacing {files}."
+restart = "Restart Minecraft to use it."
+
+[js.dropTarget.kind]
+mod = "Mods"
+resourcepack = "Resource packs"
+shader = "Shader packs"
+
+[js.dropTarget.kindLower]
+resourcepack = "resource pack"
+shader = "shader pack"
+
+[js.dropTarget.pill]
+added = "Added"
+updated = "Updated"
+skipped = "Skipped"
+notAdded = "Not added"
+failed = "Failed"
+
+[js.dropTarget.reason]
+installed = "This release already has this exact file."
+provided = "The release already ships this mod. A second copy would stop the game from starting."
+duplicate = "Dropped more than once; added once."
+noLoader = "This release has no mod loader, so it can't load mods."
+wrongLoader = "Made for {loader}, but this release uses {release}."
+datapack = "This is a data pack. Data packs go into a world's datapacks folder, not into a release."
+modpack = "This is a modpack, not a single mod. It can't be added to a release."
+nested = "This {kind} is zipped inside an extra folder, so Minecraft won't find it. Zip the folder's contents instead."
+unsupported = "Not a mod, resource pack or shader pack."
+unknown = "Couldn't tell what this is: no mod, resource pack or shader pack found inside."
+unreadable = "Couldn't read this file."
+
+[js.dropTarget.report]
+kicker = "ADDED BY DROP"
+title = "{n} files added to {release}"
+titleOne = "1 file added to {release}"
+titleNone = "Nothing added to {release}"
+body = "Minecraft {version} with {loader}."
+openFolder = "Open folder"
+done = "Done"
