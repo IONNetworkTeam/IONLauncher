@@ -401,19 +401,26 @@ class ProcessBuilder {
     }
 
     /**
-     * Write the launch profile's forced options.txt values. Runs on every launch, after the
+     * Write the launch profile's forced options.txt values and the launcher's own (raw input).
+     * Runs on every launch, after the
      * player's own options were restored and synced, so neither can undo them.
      */
     applyLaunchProfileOptions(){
-        if(this.launchProfile == null || Object.keys(this.launchProfile.options).length === 0){
+        const options = { ...(this.launchProfile?.options ?? {}) }
+        // The launcher's raw input setting (Minecraft 1.15+), once the player has set it.
+        const rawInput = ConfigManager.getRawInputOverride()
+        if(rawInput != null && mcVersionAtLeast('1.15', this.server.rawServer.minecraftVersion)){
+            options.rawMouseInput = String(rawInput)
+        }
+        if(Object.keys(options).length === 0){
             return
         }
         const file = path.join(this.gameDir, 'options.txt')
         const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
-        const updated = LaunchProfile.applyOptions(current, this.launchProfile.options)
+        const updated = LaunchProfile.applyOptions(current, options)
         if(updated !== current){
             fs.writeFileSync(file, updated, 'utf8')
-            logger.info('Applied launch profile options:', Object.keys(this.launchProfile.options).join(', '))
+            logger.info('Applied launch options:', Object.keys(options).join(', '))
         }
     }
 

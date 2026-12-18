@@ -84,7 +84,8 @@ const DEFAULT_CONFIG = {
             resHeight: 720,
             fullscreen: false,
             autoConnect: true,
-            launchDetached: true
+            launchDetached: true,
+            rawInput: null
         },
         settingsSync: {
             enabled: true,
@@ -973,6 +974,41 @@ exports.getLaunchDetached = function(def = false){
  */
 exports.setLaunchDetached = function(launchDetached){
     config.settings.game.launchDetached = launchDetached
+}
+
+/**
+ * Whether Minecraft uses raw mouse input (rawMouseInput in options.txt, 1.15 and newer). Raw
+ * input bypasses the operating system's pointer acceleration.
+ *
+ * @param {boolean} def Optional. If true, the default value will be returned.
+ * @returns {boolean} The setting, or Minecraft's own default (on) while the player has not set it.
+ */
+exports.getRawInput = function(def = false){
+    const value = def ? DEFAULT_CONFIG.settings.game.rawInput : config.settings.game.rawInput
+    return typeof value === 'boolean' ? value : true
+}
+
+/**
+ * The raw input value the launcher writes before a launch, or null to leave the game's own.
+ *
+ * @returns {boolean|null}
+ */
+exports.getRawInputOverride = function(){
+    const value = config.settings.game.rawInput
+    return typeof value === 'boolean' ? value : null
+}
+
+/**
+ * Change the raw input setting. Saving the settings page passes the shown value even when the
+ * player did not touch it, so an unset setting stays unset until it is actually changed.
+ *
+ * @param {boolean} rawInput Whether Minecraft should use raw mouse input.
+ */
+exports.setRawInput = function(rawInput){
+    if(typeof config.settings.game.rawInput !== 'boolean' && rawInput === exports.getRawInput()){
+        return
+    }
+    config.settings.game.rawInput = rawInput === true
 }
 
 // Settings Sync
