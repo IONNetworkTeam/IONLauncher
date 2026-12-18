@@ -25,6 +25,9 @@ const Panels = (() => {
     const sizes = new Map()     // release id → bytes
     let timer = null
     let current = null          // { r, el }
+    const PAGE_MS = 8000
+    let page = 0                // the pager's shown page, kept across re-renders
+    let pageTimer = null
 
     const t = (k, p) => escapeHtml(Lang.queryJS(`panels.${k}`, p))
     const host = r => (r.address || '').split(':')[0].toUpperCase()
@@ -56,9 +59,54 @@ const Panels = (() => {
                 <div><b>${count(you?.games)}</b><span>${t('games')}</span></div>
                 <div><b class="hist-mode">${top ? `<img src="${modeIcon(top.id)}" alt="">` : ''}${escapeHtml(you?.topMode ?? '—')}</b><span>${t('mostPlayed')}</span></div>
             </div>
-            ${rows ? `<div class="np-h np-gap"><span>${t('todaysChallenges')}</span><i></i></div>${rows}` : ''}
+            ${pager(rows)}
             <div class="np-foot"><span class="mono">${l?.challenges ? t('openChallenges', { n: count(l.challenges.open) }) : ''}</span><button data-tab-link="challenges" class="np-link">${t('allChallenges')}</button></div>
         </div>`
+    }
+
+    /**
+     * Today's challenges and the launcher news (the approved join news batch's launcher items, from
+     * the feed: `window.ionLauncherNews`) take turns in one spot. The pages share a grid cell, so the
+     * panel keeps the tallest page's height and nothing below it moves. The dots show there is more
+     * and jump to a page; the pager turns on its own and holds still while the pointer is over it.
+     */
+    function pager(rows){
+        const pages = []
+        if(rows) pages.push({ head: t('todaysChallenges'), body: rows })
+        for(const item of window.ionLauncherNews?.items ?? []){
+            if(typeof item?.title !== 'string' || !item.title) continue
+            pages.push({ head: t('launcherNews'), body: `<div class="nw-item"><b class="nw-title">${escapeHtml(item.title)}</b>${item.body ? `<p class="nw-body">${escapeHtml(item.body)}</p>` : ''}</div>` })
+        }
+        if(!pages.length) return ''
+        if(page >= pages.length) page = 0
+        const dots = pages.length > 1 ? `<span class="pg-dots">${pages.map((_, i) => `<button class="pg-dot" data-page="${i}"${i === page ? ' aria-current="true"' : ''} aria-label="${t('pagerPage', { n: i + 1, total: pages.length })}"></button>`).join('')}</span>` : ''
+        return `<div class="pager" style="--pages:${pages.length}">${pages.map((p, i) => `
+            <div class="pg-page${i === page ? ' is-on' : ''}" data-page="${i}"${i === page ? '' : ' inert'}>
+                <div class="np-h np-gap"><span>${p.head}</span><i></i>${dots}</div>
+                ${p.body}
+            </div>`).join('')}</div>`
+    }
+
+    function showPage(el, n){
+        const pages = el.querySelectorAll('.pg-page')
+        if(!pages.length) return
+        page = ((n % pages.length) + pages.length) % pages.length
+        pages.forEach(p => {
+            const on = Number(p.dataset.page) === page
+            p.classList.toggle('is-on', on)
+            p.toggleAttribute('inert', !on)
+            p.querySelectorAll('.pg-dot').forEach(d => d.toggleAttribute('aria-current', Number(d.dataset.page) === page))
+        })
+    }
+
+    /** Turns the open panel's pager every [PAGE_MS], unless the pointer rests on it. */
+    function startPager(){
+        clearInterval(pageTimer)
+        pageTimer = setInterval(() => {
+            const el = current?.el.querySelector('.pager')
+            if(!el || el.matches(':hover') || el.querySelectorAll('.pg-page').length < 2) return
+            showPage(el, page + 1)
+        }, PAGE_MS)
     }
 
     function packPanel(r){
@@ -95,6 +143,7 @@ const Panels = (() => {
         const { r, el } = current
         el.querySelector('.slice-panel').innerHTML = r.net ? netPanel(r) : packPanel(r)
         el.querySelector('.slice-extra').innerHTML = modeTiles(r)
+        startPager()
     }
 
     async function refresh(){
@@ -135,6 +184,7 @@ const Panels = (() => {
     }
 
     function open(r, el){
+        if(current?.r.id !== r.id) page = 0
         current = { r, el }
         render()
         refresh()
@@ -181,6 +231,12 @@ const Panels = (() => {
     GameState.subscribe((state, id) => { if(state === 'starting' && id) localStorage.setItem(`ion.lastPlayed.${id}`, new Date().toISOString()) })
 
     document.addEventListener('click', e => {
+        const dot = e.target.closest('.pg-dot')
+        if(dot){
+            showPage(dot.closest('.pager'), Number(dot.dataset.page))
+            startPager()
+            return
+        }
         const map = e.target.closest('[data-map]')
         if(map && getCurrentView() === VIEWS.landing) showTab('map', map.dataset.map)
     })

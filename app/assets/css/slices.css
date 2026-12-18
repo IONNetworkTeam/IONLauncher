@@ -270,6 +270,20 @@
 .ch-name{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ch-meta{display:block;margin-top:2px;font-size:10.5px;letter-spacing:.08em;color:rgba(255,255,255,.5)}
 .ch-mult{font-size:12px;color:#F2C443}
+/* Today's challenges and the launcher news, taking turns (panels.js pager) */
+.pager{display:grid}
+.pg-page{grid-area:1/1;opacity:0;visibility:hidden;transform:translateY(4px);transition:opacity .35s ease,transform .35s ease,visibility 0s .35s}
+.pg-page.is-on{opacity:1;visibility:visible;transform:none;transition:opacity .35s ease,transform .35s ease,visibility 0s}
+.pg-dots{display:flex;gap:2px;margin-right:-5px}
+.pg-dot{width:16px;height:16px;padding:0;border:0;background:none;cursor:pointer;display:grid;place-items:center}
+.pg-dot::before{content:'';width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.28);transition:background .2s,width .25s ease,border-radius .25s}
+.pg-dot:hover::before{background:rgba(255,255,255,.6)}
+.pg-dot[aria-current]::before{width:12px;border-radius:3px;background:var(--acc-text)}
+.pg-dot:focus-visible{outline:1px solid var(--acc-text);outline-offset:-2px;border-radius:4px}
+.nw-item{padding:8px 0 2px}
+.nw-title{display:block;font-size:13.5px;font-weight:600;line-height:1.3;color:#fff}
+.nw-body{margin:5px 0 0;font-size:12.5px;line-height:1.45;color:rgba(255,255,255,.68)}
+@media (prefers-reduced-motion:reduce){.pg-page,.pg-page.is-on{transform:none;transition:none}}
 .hist-mode{display:flex;align-items:center;gap:6px}
 .hist-mode img{width:18px;height:18px;image-rendering:pixelated}
 .live.state-restarting,.live.state-starting,.live.state-stopping{background:#C88312;animation-name:annPulse}

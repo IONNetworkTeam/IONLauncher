@@ -402,7 +402,10 @@ function onSelectedServerChanged(){
     if(typeof Workspace !== 'undefined') Workspace.refreshGround()
 }
 
-/** The newest blog posts: the game servers' announcement, the News badge and the News peek. */
+/**
+ * The newest blog posts (the game servers' announcement, the News badge and the News peek) and the
+ * launcher news (the info panel's pager, panels.js).
+ */
 async function loadFeed(){
     try {
         // Fetched by the main process, which handles the website's basic auth (webauth.js).
@@ -410,6 +413,9 @@ async function loadFeed(){
         if(!res.ok) throw new Error(`HTTP ${res.status}`)
         const articles = res.data?.articles ?? []
         window.ionNewestArticle = articles[0] ?? null
+        // The approved launcher news, which takes turns with today's challenges in the info panel.
+        window.ionLauncherNews = res.data?.launcherNews ?? null
+        if(typeof Panels !== 'undefined') Panels.render()
         if(typeof Slices !== 'undefined') Slices.refill()
         if(articles.length === 0) return
         const seen = localStorage.getItem('ion.lastSeenArticle')
