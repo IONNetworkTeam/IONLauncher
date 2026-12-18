@@ -4,6 +4,7 @@ const semver = require('semver')
 
 const DropinModUtil  = require('./assets/js/dropinmodutil')
 const ExternalMC     = require('./assets/js/externalmc')
+const { CATEGORIES: SYNC_CATEGORIES } = require('./assets/js/mcoptions')
 const IconReader     = require('./assets/js/iconreader')
 const { ModrinthIcons } = require('./assets/js/modrinthicons')
 const { MSFT_OPCODE, MSFT_REPLY_TYPE, MSFT_ERROR } = require('./assets/js/ipcconstants')
@@ -352,31 +353,233 @@ async function prepareSettingsSyncList(){
         LoggerUtil.getLogger('Settings').warn('Could not list servers for settings sync.', err)
         return
     }
+    const switches = SettingsSync.distributionSwitches(distro)
+    const networkNotes = []
+    if(!switches.sync){
+        networkNotes.push(Lang.queryJS('settings.settingsSync.networkSyncOff'))
+    }
+    if(!switches.packs){
+        networkNotes.push(Lang.queryJS('settings.settingsSync.networkPacksOff'))
+    }
+    const networkNote = document.getElementById('settingsSyncNetworkNote')
+    networkNote.textContent = networkNotes.join(' ')
+    networkNote.hidden = networkNotes.length === 0
+    await refreshHeldChanges(distro)
+
+    settingsSyncCategories.innerHTML = syncCategoryButtons(SYNC_CATEGORIES.filter(c => !ConfigManager.getSyncExcludedCategories().includes(c)))
+    bindSyncCategoryButtons(settingsSyncCategories)
+
     let html = ''
     for(const serv of distro.servers){
         const raw = serv.rawServer
         const locked = SettingsSync.isLockedByDistribution(raw)
         const checked = !locked && !ConfigManager.isSettingsSyncExcluded(raw.id)
-        html += `<div class="settingsSyncServer" ${locked ? 'locked' : ''}>
+        const apart = ConfigManager.getSyncServerCategories(raw.id)
+        html += `<div class="settingsSyncServerBlock" syncserverblock="${raw.id}">
+        <div class="settingsSyncServer" ${locked ? 'locked' : ''}>
             <div class="ws-item">
                 ${settingsIconTile('server', { url: raw.icon })}
                 <div class="settingsSyncServerDetails">
                     <span class="settingsSyncServerName">${raw.name}</span>
                     <span class="settingsSyncServerVersion">${raw.minecraftVersion}</span>
-                    ${locked ? `<span class="settingsSyncServerNote">${Lang.queryJS('settings.settingsSync.lockedNote')}</span>` : ''}
+                    ${locked ? `<span class="settingsSyncServerNote">${Lang.queryJS('settings.settingsSync.lockedNote')}</span>` : `<span class="settingsSyncServerNote settingsSyncServerCatsSummary">${describeServerCategories(apart)}</span>`}
                 </div>
             </div>
-            <label class="toggleSwitch">
-                <input type="checkbox" syncserver="${raw.id}" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''}>
-                <span class="toggleSwitchSlider"></span>
-            </label>
+            <div class="settingsSyncServerControls">
+                ${locked ? '' : `<button class="settingsSyncLink settingsSyncServerCatsToggle">${Lang.queryJS('settings.settingsSync.serverCatsChoose')}</button>`}
+                <label class="toggleSwitch">
+                    <input type="checkbox" syncserver="${raw.id}" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''}>
+                    <span class="toggleSwitchSlider"></span>
+                </label>
+            </div>
+        </div>
+        ${locked ? '' : `<div class="settingsSyncPackModes settingsSyncCats settingsSyncServerCats" hidden>${syncCategoryButtons(SYNC_CATEGORIES.filter(c => !apart.includes(c)))}</div>`}
         </div>`
     }
     settingsSyncServersContent.innerHTML = html
     loadSettingsIcons(settingsSyncServersContent)
+    for(const block of settingsSyncServersContent.querySelectorAll('[syncserverblock]')){
+        const cats = block.querySelector('.settingsSyncServerCats')
+        const toggle = block.querySelector('.settingsSyncServerCatsToggle')
+        if(cats == null || toggle == null){
+            continue
+        }
+        bindSyncCategoryButtons(cats, () => {
+            block.querySelector('.settingsSyncServerCatsSummary').textContent = describeServerCategories(apartCategoriesOf(cats))
+        })
+        toggle.onclick = () => {
+            cats.hidden = !cats.hidden
+            toggle.textContent = Lang.queryJS(cats.hidden ? 'settings.settingsSync.serverCatsChoose' : 'settings.settingsSync.serverCatsDone')
+        }
+    }
     settingsSyncEnabled.onchange = refreshSettingsSyncListState
     refreshSettingsSyncListState()
     await prepareExternalSync()
+    await refreshLastSync()
+}
+
+const settingsSyncCategories = document.getElementById('settingsSyncCategories')
+const settingsSyncLastInfo   = document.getElementById('settingsSyncLastInfo')
+const settingsSyncUndo       = document.getElementById('settingsSyncUndo')
+
+function syncCategoryLabel(category){
+    return Lang.queryJS(`settings.settingsSync.category${category.charAt(0).toUpperCase()}${category.slice(1)}`)
+}
+
+/**
+ * Toggle buttons, one per setting category; the selected ones are synced.
+ */
+function syncCategoryButtons(synced){
+    return SYNC_CATEGORIES.map(c => `<button class="settingsSyncPackMode" category="${c}" ${synced.includes(c) ? 'selected' : ''}>${syncCategoryLabel(c)}</button>`).join('')
+}
+
+function bindSyncCategoryButtons(container, onChange){
+    for(const btn of container.querySelectorAll('[category]')){
+        btn.onclick = () => {
+            if(btn.hasAttribute('selected')){
+                btn.removeAttribute('selected')
+            } else {
+                btn.setAttribute('selected', '')
+            }
+            if(onChange != null){
+                onChange()
+            }
+        }
+    }
+}
+
+/** The categories a button group leaves out. */
+function apartCategoriesOf(container){
+    return [...container.querySelectorAll('[category]')].filter(b => !b.hasAttribute('selected')).map(b => b.getAttribute('category'))
+}
+
+function describeServerCategories(apart){
+    if(apart.length === 0){
+        return Lang.queryJS('settings.settingsSync.serverCatsAll')
+    }
+    return Lang.queryJS('settings.settingsSync.serverCatsApart', { list: apart.map(c => syncCategoryLabel(c).toLowerCase()).join(', ') })
+}
+
+/**
+ * Changes held back because a modpack seemed to reset its settings, each with a way to take
+ * them after all or to dismiss them.
+ */
+async function refreshHeldChanges(distro){
+    const container = document.getElementById('settingsSyncHeld')
+    const held = await SettingsSync.heldChanges()
+    const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
+    const nameOf = id => {
+        const serv = distro.servers.find(s => s.rawServer.id === id)
+        return serv != null ? serv.rawServer.name : (id.startsWith('external-') ? Lang.queryJS('settings.settingsSync.externalVanilla') : id)
+    }
+    container.innerHTML = held.map(h => `<div class="settingsSyncHeldItem" heldid="${esc(h.id)}" heldfile="${esc(h.file)}">
+        <div class="rd">${esc(Lang.queryJS('settings.settingsSync.heldNotice', { name: nameOf(h.id), count: h.count, file: h.file }))}</div>
+        <div class="settingsSyncPackActions">
+            <button class="settingsSyncLink" heldaction="accept">${Lang.queryJS('settings.settingsSync.heldAccept')}</button>
+            <button class="settingsSyncLink" heldaction="dismiss">${Lang.queryJS('settings.settingsSync.heldDismiss')}</button>
+        </div>
+    </div>`).join('')
+    for(const btn of container.querySelectorAll('[heldaction]')){
+        btn.onclick = async () => {
+            const item = btn.closest('[heldid]')
+            for(const b of item.querySelectorAll('button')){
+                b.disabled = true
+            }
+            await SettingsSync.resolveHeld(distro, item.getAttribute('heldid'), item.getAttribute('heldfile'), btn.getAttribute('heldaction') === 'accept')
+            await refreshHeldChanges(distro)
+            await refreshLastSync()
+        }
+    }
+}
+
+/**
+ * Packs in the trash, each with a way to put it back.
+ */
+async function refreshTrashedPacks(){
+    const container = document.getElementById('settingsSyncTrashContainer')
+    const content = document.getElementById('settingsSyncTrashContent')
+    const trash = await SettingsSync.listTrashedPacks()
+    container.hidden = trash.length === 0
+    if(trash.length === 0){
+        content.innerHTML = ''
+        return
+    }
+    let distro = null
+    try {
+        distro = await DistroAPI.getDistribution()
+    } catch {
+        // Names fall back to ids.
+    }
+    const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
+    const nameOf = id => {
+        const serv = distro != null ? distro.servers.find(s => s.rawServer.id === id) : null
+        return serv != null ? serv.rawServer.name : (id.startsWith('external-') ? Lang.queryJS('settings.settingsSync.externalVanilla') : id)
+    }
+    content.innerHTML = trash.map(t => `<div class="settingsSyncPack" trashpath="${esc(t.trash)}">
+        <div class="ws-item">
+            ${settingsIconTile(t.dir === 'shaderpacks' ? 'shader' : 'resource', {})}
+            <div class="settingsSyncPackDetails">
+                <span class="settingsSyncPackName" title="${esc(t.name)}">${esc(t.name)}</span>
+                <span class="settingsSyncPackInfo">${esc(Lang.queryJS('settings.settingsSync.trashInfo', { name: nameOf(t.id), when: new Date(t.at).toLocaleString() }))}</span>
+            </div>
+        </div>
+        <button class="settingsSyncLink">${Lang.queryJS('settings.settingsSync.trashRestore')}</button>
+    </div>`).join('')
+    loadSettingsIcons(content)
+    for(const row of content.querySelectorAll('[trashpath]')){
+        const btn = row.querySelector('button')
+        btn.onclick = async () => {
+            btn.disabled = true
+            try {
+                await SettingsSync.restoreTrashedPack(await DistroAPI.getDistribution(), row.getAttribute('trashpath'))
+            } catch(err) {
+                const name = row.querySelector('.settingsSyncPackName').textContent
+                row.querySelector('.settingsSyncPackInfo').textContent = Lang.queryJS('settings.settingsSync.trashRestoreFailed', { name, error: err.message })
+                btn.disabled = false
+                return
+            }
+            await prepareSharedPacksList()
+        }
+    }
+}
+
+/**
+ * Show what the last sync did, with a way to undo it.
+ */
+async function refreshLastSync(){
+    const run = await SettingsSync.lastSync()
+    settingsSyncLastInfo.removeAttribute('error')
+    if(run == null){
+        settingsSyncLastInfo.textContent = Lang.queryJS('settings.settingsSync.lastNever')
+        settingsSyncUndo.hidden = true
+        return
+    }
+    const when = new Date(run.at).toLocaleString()
+    if(run.undone){
+        settingsSyncLastInfo.textContent = Lang.queryJS('settings.settingsSync.lastUndone', { when })
+        settingsSyncUndo.hidden = true
+        return
+    }
+    let text = Lang.queryJS('settings.settingsSync.lastSummary', { when, read: run.read.length, wrote: run.wrote.length, packs: run.packs.length })
+    if(run.errors.length > 0){
+        const list = [...new Set(run.errors.map(e => e.file))].join(', ')
+        text += ' · ' + Lang.queryJS('settings.settingsSync.lastErrors', { count: run.errors.length, list })
+        settingsSyncLastInfo.setAttribute('error', '')
+    }
+    settingsSyncLastInfo.textContent = text
+    settingsSyncUndo.hidden = run.wrote.length === 0
+    settingsSyncUndo.onclick = async () => {
+        settingsSyncUndo.disabled = true
+        try {
+            const result = await SettingsSync.undoLastSync(await DistroAPI.getDistribution())
+            settingsSyncLastInfo.textContent = result != null && result.restored + result.skipped > 0
+                ? Lang.queryJS('settings.settingsSync.undoDone', result)
+                : Lang.queryJS('settings.settingsSync.undoNothing')
+            settingsSyncUndo.hidden = true
+        } finally {
+            settingsSyncUndo.disabled = false
+        }
+    }
 }
 
 /**
@@ -534,6 +737,13 @@ function saveSettingsSyncValues(){
             ConfigManager.setSettingsSyncExcluded(el.getAttribute('syncserver'), !el.checked)
         }
     }
+    ConfigManager.setSyncExcludedCategories(apartCategoriesOf(settingsSyncCategories))
+    for(const block of settingsSyncServersContent.querySelectorAll('[syncserverblock]')){
+        const cats = block.querySelector('.settingsSyncServerCats')
+        if(cats != null){
+            ConfigManager.setSyncServerCategories(block.getAttribute('syncserverblock'), apartCategoriesOf(cats))
+        }
+    }
     for(const row of settingsSyncPacksContent.querySelectorAll('[syncpack]')){
         const selected = row.querySelector('.settingsSyncPackMode[selected]')
         if(selected != null){
@@ -570,13 +780,23 @@ function describePackFormats(pack){
 }
 
 function describePackSharing(pack){
+    let text
     if(pack.linked.length === 0){
-        return Lang.queryJS('settings.settingsSync.packNotShared')
+        text = Lang.queryJS('settings.settingsSync.packNotShared')
+    } else if(pack.linked.length === 1){
+        text = Lang.queryJS('settings.settingsSync.packSharedWithOne')
+    } else {
+        text = Lang.queryJS('settings.settingsSync.packSharedWith', { count: pack.linked.length })
     }
-    if(pack.linked.length === 1){
-        return Lang.queryJS('settings.settingsSync.packSharedWithOne')
+    const excluded = (pack.excluded || []).length
+    if(excluded > 0){
+        text += ' · ' + (excluded === 1 ? Lang.queryJS('settings.settingsSync.packExcludedOne') : Lang.queryJS('settings.settingsSync.packExcluded', { count: excluded }))
     }
-    return Lang.queryJS('settings.settingsSync.packSharedWith', { count: pack.linked.length })
+    const conflicts = (pack.conflicts || []).length
+    if(conflicts > 0){
+        text += ' · ' + (conflicts === 1 ? Lang.queryJS('settings.settingsSync.packConflictsOne') : Lang.queryJS('settings.settingsSync.packConflicts', { count: conflicts }))
+    }
+    return text
 }
 
 /**
@@ -600,7 +820,7 @@ async function prepareSharedPacksList(){
                 return `<button class="settingsSyncPackMode" mode="${mode}" ${pack.mode === mode ? 'selected' : ''}>${label}</button>`
             }).join('')
             const packFile = pack.file
-            html += `<div class="settingsSyncPack" syncpack="${esc(pack.name)}" ${pack.valid ? '' : 'invalid'}>
+            html += `<div class="settingsSyncPack" syncpack="${esc(pack.name)}" syncpackdir="${esc(pack.dir)}" ${pack.valid ? '' : 'invalid'} ${(pack.conflicts || []).length > 0 ? 'conflict' : ''}>
                 <div class="ws-item">
                     ${settingsIconTile(pack.kind, packFile != null ? { pack: packFile } : {})}
                     <div class="settingsSyncPackDetails">
@@ -608,11 +828,27 @@ async function prepareSharedPacksList(){
                         <span class="settingsSyncPackInfo">${esc(info)}</span>
                     </div>
                 </div>
-                <div class="settingsSyncPackModes">${modes}</div>
+                <div class="settingsSyncPackActions">
+                    ${(pack.excluded || []).length > 0 ? `<button class="settingsSyncLink settingsSyncPackReshare">${Lang.queryJS('settings.settingsSync.packReshare')}</button>` : ''}
+                    <div class="settingsSyncPackModes">${modes}</div>
+                </div>
             </div>`
         }
         settingsSyncPacksContent.innerHTML = html
         loadSettingsIcons(settingsSyncPacksContent)
+        for(const btn of settingsSyncPacksContent.querySelectorAll('.settingsSyncPackReshare')){
+            btn.onclick = async () => {
+                const row = btn.closest('[syncpack]')
+                btn.disabled = true
+                try {
+                    await SettingsSync.resharePack(await DistroAPI.getDistribution(), row.getAttribute('syncpackdir'), row.getAttribute('syncpack'))
+                    await prepareSharedPacksList()
+                } catch(err) {
+                    LoggerUtil.getLogger('Settings').warn('Could not share the pack again.', err)
+                    btn.disabled = false
+                }
+            }
+        }
         for(const btn of settingsSyncPacksContent.querySelectorAll('.settingsSyncPackMode')){
             btn.onclick = () => {
                 for(const sibling of btn.parentElement.children){
@@ -624,6 +860,7 @@ async function prepareSharedPacksList(){
     }
     settingsSharePacks.onchange = refreshSharedPacksListState
     refreshSharedPacksListState()
+    await refreshTrashedPacks()
 }
 
 let selectedSettingsTab = 'settingsTabAccount'

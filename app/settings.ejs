@@ -64,7 +64,18 @@
                 <div><div class="rt"><%- lang('settings.settingsSyncTitle') %></div><div class="rd"><%- lang('settings.settingsSyncDesc') %></div></div>
                 <label class="toggleSwitch"><input type="checkbox" id="settingsSyncEnabled" cValue="SettingsSyncEnabled"><span class="toggleSwitchSlider"></span></label>
             </div>
+            <div class="rd settingsSyncNotice" id="settingsSyncNetworkNote" hidden></div>
+            <div id="settingsSyncHeld"></div>
             <div id="settingsSyncServersContainer">
+                <div class="ws-block" id="settingsSyncCategoriesBlock">
+                    <div class="rt"><%- lang('settings.settingsSyncCategoriesTitle') %></div>
+                    <div class="rd"><%- lang('settings.settingsSyncCategoriesDesc') %></div>
+                    <div class="settingsSyncPackModes settingsSyncCats" id="settingsSyncCategories"></div>
+                </div>
+                <div class="row">
+                    <div><div class="rt"><%- lang('settings.syncShaderSelectionTitle') %></div><div class="rd"><%- lang('settings.syncShaderSelectionDesc') %></div></div>
+                    <label class="toggleSwitch"><input type="checkbox" id="settingsSyncShaderSelection" cValue="SyncShaderSelection"><span class="toggleSwitchSlider"></span></label>
+                </div>
                 <div class="ws-sub"><div class="rt"><%- lang('settings.settingsSyncServersHeader') %></div><div class="rd" id="settingsSyncServersDesc"><%- lang('settings.settingsSyncServersDesc') %></div></div>
                 <div id="settingsSyncServersContent"></div>
                 <div class="ws-sub"><div class="rt"><%- lang('settings.externalSyncHeader') %></div><div class="rd"><%- lang('settings.externalSyncDesc') %></div></div>
@@ -94,6 +105,14 @@
                 <div id="settingsSyncPacksContainer">
                     <div class="ws-sub"><div class="rt"><%- lang('settings.sharedPacksHeader') %></div><div class="rd" id="settingsSyncPacksDesc"><%- lang('settings.sharedPacksDesc') %></div></div>
                     <div id="settingsSyncPacksContent"></div>
+                    <div id="settingsSyncTrashContainer" hidden>
+                        <div class="ws-sub"><div class="rt"><%- lang('settings.packTrashHeader') %></div><div class="rd"><%- lang('settings.packTrashDesc') %></div></div>
+                        <div id="settingsSyncTrashContent"></div>
+                    </div>
+                </div>
+                <div class="row" id="settingsSyncLastRow">
+                    <div><div class="rt"><%- lang('settings.settingsSyncLastTitle') %></div><div class="rd" id="settingsSyncLastInfo"></div></div>
+                    <button id="settingsSyncUndo" class="btn" hidden><%- lang('settings.settingsSyncUndo') %></button>
                 </div>
             </div>
         </div>

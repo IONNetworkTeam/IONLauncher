@@ -204,3 +204,113 @@ custom `InstanceDir` from `prismlauncher.cfg`). "Choose Folder" takes any other 
 - The folder only joins when at least one launcher instance takes part, and it follows the same
   global switches. Packs that lie on another filesystem than the instances are copied, keeping
   their times so they are not copied again on every sync.
+
+## Hardening (2026-12-18)
+
+A review found that sync could lose settings and delete packs. The design changed as follows;
+where it conflicts with the sections above, this section wins.
+
+### Per option merge
+
+Each instance file now has a snapshot in the store (`instances[id][file].values`): the values the
+launcher last read from or wrote into it. Reading an instance takes only the options whose value
+differs from its snapshot. Before, any change to a file made every value in it win, and
+Minecraft rewrites the whole file on exit, so the instance that exited last undid changes made
+elsewhere. Stores from before snapshots (version 1) are migrated on load: an unchanged file
+becomes its own snapshot.
+
+An instance seen for the first time passes on all its values only when the store has none yet,
+or when it is a newly paired outside folder. A new modpack of the launcher otherwise takes the
+player's settings and only adds options the store does not know, so a modpack shipping an
+`options.txt` no longer spreads its defaults.
+
+### Never write into a running game
+
+Participants carry `running`. The launcher marks the instance it started from `beforeLaunch`
+until the game exits; `gameprocess.js` also finds game folders in use by any running Java
+process (Linux: working directory and `--gameDir` from /proc; macOS and Windows: `--gameDir` on the
+command line, so a running Prism instance is only detected on Linux). Running instances are read
+but never written, and get no packs added or taken away.
+
+### Robustness
+
+- Every participant, file and pack is synced on its own; failures are collected in the run
+  summary (`store.lastRun.errors`) instead of aborting the run.
+- `writeAtomic` uses a unique temp file, flushes it to disk, and retries the rename on Windows
+  sharing errors.
+- The previous good store is kept as `settingssync.json.bak` and used when the store is
+  unreadable.
+- Store entries of instances unseen for 180 days are dropped.
+- Options a launch profile forces (`servers[].ion.launch.options`) are never read into the store
+  or written by sync, replacing the hand-kept `useNativeTransport` exclusion.
+- Every file the sync overwrites is backed up under `settingssync-backup/<run>/` (last 5 runs). The
+  settings UI can undo the last run: files not changed since are restored, and the next sync
+  spreads the restored values.
+
+### Packs
+
+- A missing pack folder, or one that lost every shared pack at once (a reinstall), says nothing
+  about what the player removed.
+- When the origin cannot be seen or leaves sync, a linked copy becomes the origin; only an origin
+  whose folder exists, and that dropped the pack alone, takes it away from the others. An origin
+  switched to "To Minecraft" still takes its packs back.
+- A copy that may be the last one (not a link) goes to `settingssync-trash/`, kept 14 days.
+- Packs are hashed (SHA-1). The player's own copy of an identical pack is replaced by a link; a
+  different pack with the same name is reported as a conflict.
+- Packs removed by hand are listed and can be shared again from the settings UI.
+- Copied folder packs are compared by a fingerprint (count, size, newest mtime) and refreshed.
+- Shader pack settings (`shaderpacks/<pack>.txt`) follow the most recent change to every instance
+  that has the pack. Angelica counts as a shader loader.
+
+### More settings
+
+| File | Bucket | Category |
+| --- | --- | --- |
+| `config/iris.properties`, `config/oculus.properties` | `iris.properties` | shaders |
+| `config/sodium-options.json`, `config/embeddium-options.json` | `sodium-options.json` | video |
+| `config/sodium-extra-options.json` | `sodium-extra-options.json` | video |
+
+JSON files are flattened to dotted keys and, like the others, only keys the target has are
+written.
+
+`resourcePacks` is now synced as a list of pack files. Each instance gets the packs it has
+installed, in the synced order; packs it lists but does not have keep their place, and built-in
+packs (vanilla, mod_resources, fabric) stay where they are.
+
+With the opt-in `settingsSync.shaderSelection`, the selected shader pack (and shaders on or off)
+is synced across OptiFine, Iris and Oculus, into instances that have that pack.
+
+### Categories
+
+Options are grouped (`mcoptions.CATEGORIES`): controls, video, audio, chat, accessibility, skin,
+packs, shaders, other. `settingsSync.excludedCategories` keeps groups apart everywhere,
+`settingsSync.serverCategories[id]` in one modpack.
+
+### Launch path
+
+`beforeLaunch` reads changes from every instance but writes only into the instance about to
+start, then queues a full sync in the background. Jar lookups for pack and data versions are
+remembered in the store (`store.versions`), so client jars are opened once per release.
+
+### Second round (2026-12-18)
+
+- **Lock across processes.** `settingssync.json.lock` (pid, token) guards every store write
+  (reconcile, undo, reshare, held changes, trash restore). Another process waits up to 30 s, then
+  the run fails and is logged. A lock whose process is dead, or that was not refreshed for 60 s
+  (it is refreshed every 10 s), is taken over; the takeover renames the lock aside and checks it
+  again, so a lock created in between is put back.
+- **Reset guard.** An instance that changed at least 20 options it already had, and more than half
+  of them, at once is held back (`store.held`): nothing is spread, its snapshot is updated so the
+  push writes the player's settings back, and the settings UI offers "Use them anyway" or
+  "Dismiss". Options an instance gains (new mods) do not count.
+- **Value checks.** The last line of a key/value file without a final line break is ignored (a
+  cut-off write); keys and values with control characters or over 32 KiB are never read or written.
+- **Distribution switches.** `ion.settingsSync: false` / `ion.packSharing: false` at the
+  distribution root (docs/distro.md) switch sync or pack sharing off for every player. The Manager
+  sets them on its Distribution page and publishes them immediately (meta/ion-distro.json).
+- **Trash restore.** Each trash run keeps a `manifest.json`; the settings UI lists trashed packs and
+  puts one back where it was.
+- **Running Prism instances.** A game holding `logs/latest.log` open counts as running: /proc fds on
+  Linux, `lsof` on macOS, and on Windows a rename probe (Windows refuses to rename a file Java has
+  open). Only checked for the paired outside folder.
+- **Tests.** Randomized 1.8 ↔ modern round trips; two processes reconciling the same store at once.

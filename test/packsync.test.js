@@ -48,7 +48,7 @@ async function exists(server, dir, name){
 
 beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'ionpacks-'))
-    for(const s of [OLD, NEW, SHADERS]){
+    for(const s of [OLD, NEW, SHADERS, { id: 'third' }]){
         await fs.ensureDir(instanceDir(s))
     }
     sync = new SettingsSync({
@@ -239,4 +239,161 @@ test('pack sharing can be switched off and the UI listing reports modes and form
     assert.equal(list[0].mode, 'everywhere')
     assert.deepEqual(list[0].formats, { min: 34, max: 34 })
     assert.deepEqual(list[0].linked, [SHADERS.id])
+})
+
+// Hardening
+
+const THIRD = { id: 'third', minecraftVersion: '1.21.1' }
+
+test('a wiped origin folder hands the pack to a linked copy instead of deleting it everywhere', async () => {
+    await makeZipPack(NEW, 'A.zip', { pack: { pack_format: 34 } })
+    await makeZipPack(NEW, 'B.zip', { pack: { pack_format: 34 } })
+    await sync.reconcile([NEW, SHADERS])
+    assert.equal(await exists(SHADERS, 'resourcepacks', 'A.zip'), true)
+
+    // A reinstall: the folder is gone, then back empty.
+    await fs.remove(instanceDir(NEW))
+    await sync.reconcile([NEW, SHADERS])
+    assert.equal(await exists(SHADERS, 'resourcepacks', 'A.zip'), true, 'missing folder: nothing deleted')
+
+    await fs.ensureDir(path.join(instanceDir(NEW), 'resourcepacks'))
+    await sync.reconcile([NEW, SHADERS])
+    assert.equal(await exists(SHADERS, 'resourcepacks', 'A.zip'), true, 'every pack gone at once: a reinstall, not a deletion')
+    assert.equal(await exists(NEW, 'resourcepacks', 'A.zip'), true, 'and the reinstalled instance gets them back')
+    const store = await fs.readJson(path.join(root, 'settingssync.json'))
+    assert.equal(store.packs.resourcepacks['A.zip'].origin, SHADERS.id)
+})
+
+test('an origin that leaves sync hands its packs on', async () => {
+    await makeZipPack(NEW, 'A.zip', { pack: { pack_format: 34 } })
+    await sync.reconcile([NEW, SHADERS, THIRD])
+    await sync.reconcile([SHADERS, THIRD])
+    assert.equal(await exists(SHADERS, 'resourcepacks', 'A.zip'), true)
+    assert.equal(await exists(THIRD, 'resourcepacks', 'A.zip'), true)
+})
+
+test('a reinstalled linked instance is not taken for the player removing packs', async () => {
+    await makeZipPack(NEW, 'A.zip', { pack: { pack_format: 34 } })
+    await makeZipPack(NEW, 'B.zip', { pack: { pack_format: 34 } })
+    await sync.reconcile([NEW, SHADERS])
+    await fs.remove(path.join(instanceDir(SHADERS), 'resourcepacks'))
+    await sync.reconcile([NEW, SHADERS])
+    assert.equal(await exists(SHADERS, 'resourcepacks', 'A.zip'), true)
+    const list = await sync.listSharedPacks()
+    assert.deepEqual(list.find(p => p.name === 'A.zip').excluded, [])
+})
+
+test('the last copy of a deleted pack goes to the trash, and removed packs can be shared again', async () => {
+    await makeZipPack(NEW, 'P.zip', { pack: { pack_format: 34 } })
+    await makeZipPack(NEW, 'Keep.zip', { pack: { pack_format: 34 } })
+    await sync.reconcile([NEW, SHADERS, THIRD])
+
+    await fs.remove(path.join(instanceDir(THIRD), 'resourcepacks', 'P.zip'))
+    await sync.reconcile([NEW, SHADERS, THIRD])
+    let list = await sync.listSharedPacks()
+    assert.deepEqual(list.find(p => p.name === 'P.zip').excluded, [THIRD.id])
+    assert.equal(await sync.resharePack('resourcepacks', 'P.zip'), true)
+    await sync.reconcile([NEW, SHADERS, THIRD])
+    assert.equal(await exists(THIRD, 'resourcepacks', 'P.zip'), true, 'shared again')
+
+    // Break the hard links so each copy is its own: removing one must not lose it.
+    const copy = path.join(instanceDir(SHADERS), 'resourcepacks', 'P.zip')
+    const data = await fs.readFile(copy)
+    await fs.remove(copy)
+    await fs.writeFile(copy, data)
+    await fs.utimes(copy, (await fs.stat(path.join(instanceDir(NEW), 'resourcepacks', 'P.zip'))).mtime, (await fs.stat(path.join(instanceDir(NEW), 'resourcepacks', 'P.zip'))).mtime)
+    await fs.remove(path.join(instanceDir(NEW), 'resourcepacks', 'P.zip'))
+    const run = await sync.reconcile([NEW, SHADERS, THIRD])
+    assert.equal(await exists(SHADERS, 'resourcepacks', 'P.zip'), false)
+    const trashed = run.packs.filter(e => e.action === 'trashed')
+    assert.ok(trashed.length >= 1)
+    for(const t of trashed){
+        assert.equal(await fs.pathExists(t.trash), true)
+    }
+})
+
+test('an identical copy the player already has is linked; a different one is a conflict', async () => {
+    const zip = new AdmZip()
+    zip.addFile('pack.mcmeta', Buffer.from(JSON.stringify({ pack: { pack_format: 34 } })))
+    const buf = zip.toBuffer()
+    for(const s of [NEW, SHADERS]){
+        await fs.outputFile(path.join(instanceDir(s), 'resourcepacks', 'Same.zip'), buf)
+    }
+    await makeZipPack(NEW, 'Other.zip', { pack: { pack_format: 34, description: 'a' } })
+    await makeZipPack(SHADERS, 'Other.zip', { pack: { pack_format: 34, description: 'b' } })
+    await sync.reconcile([NEW, SHADERS])
+
+    const a = await fs.stat(path.join(instanceDir(NEW), 'resourcepacks', 'Same.zip'))
+    const b = await fs.stat(path.join(instanceDir(SHADERS), 'resourcepacks', 'Same.zip'))
+    assert.equal(a.ino, b.ino, 'deduplicated into one file')
+    const list = await sync.listSharedPacks()
+    assert.deepEqual(list.find(p => p.name === 'Same.zip').linked, [SHADERS.id])
+    assert.deepEqual(list.find(p => p.name === 'Other.zip').conflicts, [SHADERS.id])
+})
+
+test('a running instance gets no packs added or taken away', async () => {
+    await makeZipPack(NEW, 'A.zip', { pack: { pack_format: 34 } })
+    await sync.reconcile([NEW, { ...SHADERS, running: true }])
+    assert.equal(await exists(SHADERS, 'resourcepacks', 'A.zip'), false)
+    await sync.reconcile([NEW, SHADERS])
+    assert.equal(await exists(SHADERS, 'resourcepacks', 'A.zip'), true)
+})
+
+test('a copied folder pack is refreshed when the origin changes', async () => {
+    const folder = path.join(instanceDir(SHADERS), 'shaderpacks', 'Folder')
+    await fs.outputFile(path.join(folder, 'shaders', 'a.fsh'), 'one')
+    await fs.outputFile(path.join(instanceDir(NEW), 'mods', 'iris.jar'), '')
+    await sync.reconcile([NEW, SHADERS])
+    // Pretend linking failed and the pack was copied.
+    const dest = path.join(instanceDir(NEW), 'shaderpacks', 'Folder')
+    await fs.remove(dest)
+    await fs.copy(folder, dest, { preserveTimestamps: true })
+    await fs.outputFile(path.join(folder, 'shaders', 'b.fsh'), 'two')
+    await sync.reconcile([NEW, SHADERS])
+    assert.equal(await fs.pathExists(path.join(dest, 'shaders', 'b.fsh')), true)
+})
+
+test('shader pack settings follow the pack', async () => {
+    await makeShaderZip(SHADERS, 'Shiny.zip')
+    await fs.outputFile(path.join(instanceDir(NEW), 'mods', 'iris.jar'), '')
+    await sync.reconcile([NEW, SHADERS])
+    await fs.outputFile(path.join(instanceDir(SHADERS), 'shaderpacks', 'Shiny.zip.txt'), 'SHADOW_QUALITY=2\n')
+    await sync.reconcile([NEW, SHADERS])
+    assert.equal(await fs.readFile(path.join(instanceDir(NEW), 'shaderpacks', 'Shiny.zip.txt'), 'utf8'), 'SHADOW_QUALITY=2\n')
+
+    await new Promise(r => setTimeout(r, 20))
+    await fs.outputFile(path.join(instanceDir(NEW), 'shaderpacks', 'Shiny.zip.txt'), 'SHADOW_QUALITY=4\n')
+    await sync.reconcile([NEW, SHADERS])
+    assert.equal(await fs.readFile(path.join(instanceDir(SHADERS), 'shaderpacks', 'Shiny.zip.txt'), 'utf8'), 'SHADOW_QUALITY=4\n')
+})
+
+test('the launch path only writes into the instance about to start', async () => {
+    await makeZipPack(NEW, 'A.zip', { pack: { pack_format: 34 } })
+    await sync.reconcile([NEW, SHADERS, THIRD], null, { targets: [THIRD.id] })
+    assert.equal(await exists(THIRD, 'resourcepacks', 'A.zip'), true)
+    assert.equal(await exists(SHADERS, 'resourcepacks', 'A.zip'), false)
+})
+
+test('packs in the trash are listed and can be put back', async () => {
+    await makeZipPack(NEW, 'P.zip', { pack: { pack_format: 34 } })
+    await makeZipPack(NEW, 'Keep.zip', { pack: { pack_format: 34 } })
+    await sync.reconcile([NEW, SHADERS])
+    // A copy of its own in SHADERS (not a link), then the origin deletes the pack.
+    const copy = path.join(instanceDir(SHADERS), 'resourcepacks', 'P.zip')
+    const data = await fs.readFile(copy)
+    await fs.remove(copy)
+    await fs.writeFile(copy, data)
+    await fs.remove(path.join(instanceDir(NEW), 'resourcepacks', 'P.zip'))
+    await sync.reconcile([NEW, SHADERS])
+    assert.equal(await fs.pathExists(copy), false)
+
+    const trash = await sync.listTrash()
+    assert.equal(trash.length, 1)
+    assert.equal(trash[0].name, 'P.zip')
+    assert.equal(trash[0].id, SHADERS.id)
+
+    assert.equal(await sync.restoreFromTrash(trash[0].trash), copy)
+    assert.equal(await fs.pathExists(copy), true)
+    assert.deepEqual(await sync.listTrash(), [])
+    await assert.rejects(sync.restoreFromTrash(path.join(root, 'elsewhere')), /trash/)
 })

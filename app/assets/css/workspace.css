@@ -183,6 +183,21 @@
 #settingsContainer .settingsSyncPackMode{height:28px;padding:0 10px;border:0;border-radius:7px;background:none;color:rgba(255,255,255,.6);font:500 12px 'Geist',system-ui,sans-serif;cursor:pointer}
 #settingsContainer .settingsSyncPackMode[selected]{background:rgba(255,255,255,.14);color:#fff}
 #settingsContainer #settingsSyncServersContainer[disabled],#settingsContainer #settingsSyncPacksContainer[disabled]{opacity:.45;pointer-events:none}
+#settingsContainer .settingsSyncCats{flex-wrap:wrap;width:max-content;max-width:100%;margin-top:10px}
+#settingsContainer .settingsSyncServerBlock{border-bottom:1px solid rgba(255,255,255,.08)}
+#settingsContainer .settingsSyncServerBlock .settingsSyncServer{border-bottom:0}
+#settingsContainer .settingsSyncServerControls{display:flex;align-items:center;gap:12px}
+#settingsContainer .settingsSyncServerCats{margin:0 0 12px}
+#settingsContainer .settingsSyncServerCats[hidden]{display:none}
+#settingsContainer .settingsSyncLink{height:28px;padding:0 10px;border:0;border-radius:7px;background:rgba(255,255,255,.06);color:rgba(255,255,255,.75);font:500 12px 'Geist',system-ui,sans-serif;cursor:pointer}
+#settingsContainer .settingsSyncLink:hover{background:rgba(255,255,255,.12);color:#fff}
+#settingsContainer .settingsSyncPackActions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+#settingsContainer .settingsSyncPack[conflict] .settingsSyncPackInfo,#settingsContainer #settingsSyncLastInfo[error]{color:rgb(255,179,71)}
+#settingsContainer #settingsSyncLastRow{margin-top:18px}
+#settingsContainer .settingsSyncNotice{margin:6px 0 10px;padding:10px 12px;border-radius:9px;background:rgba(255,179,71,.1);color:rgb(255,200,120)}
+#settingsContainer .settingsSyncHeldItem{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:6px 0 10px;padding:10px 12px;border-radius:9px;background:rgba(255,179,71,.1)}
+#settingsContainer .settingsSyncHeldItem .rd{color:rgb(255,200,120)}
+#settingsContainer #settingsSyncTrashContainer{margin-top:18px}
 /* Pairing with a Minecraft outside the launcher: source picker, then direction */
 #settingsContainer #settingsSyncExternalSelect{flex:1;width:auto;min-width:0}
 #settingsContainer #settingsSyncExternalInfo{overflow-wrap:anywhere}

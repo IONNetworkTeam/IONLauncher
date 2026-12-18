@@ -238,6 +238,26 @@ function normalizeDirection(direction){
 }
 
 /**
+ * Whether a game folder runs shaders: a loader among its mods, or the settings OptiFine, Iris or
+ * Oculus leave behind.
+ */
+async function hasShaderLoader(gameDir){
+    try {
+        if((await fs.readdir(path.join(gameDir, 'mods'))).some(f => /\.jar$/i.test(f) && /optifine|iris|oculus|angelica/i.test(f))){
+            return true
+        }
+    } catch {
+        // No mods folder.
+    }
+    for(const marker of ['optionsshaders.txt', path.join('config', 'iris.properties'), path.join('config', 'oculus.properties')]){
+        if(await fs.pathExists(path.join(gameDir, marker))){
+            return true
+        }
+    }
+    return false
+}
+
+/**
  * Turn the player's choice into a settings sync participant.
  *
  * @param {{path: string, direction: string}} choice
@@ -257,7 +277,7 @@ async function participantFor(choice){
         id: participantId(choice.path),
         dir: resolved.gameDir,
         minecraftVersion: resolved.minecraftVersion,
-        hasShaderLoader: await fs.pathExists(path.join(resolved.gameDir, 'shaderpacks')),
+        hasShaderLoader: await hasShaderLoader(resolved.gameDir),
         external: true,
         readFrom: direction !== 'export',
         writeTo: direction !== 'import'

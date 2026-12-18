@@ -53,7 +53,8 @@ const DATA_VERSIONS = {
 const EXCLUDED_KEYS = new Set([
     'version',
     'lastServer',
-    'resourcePacks',
+    // resourcePacks is synced as a list of pack files (see RESOURCE_PACKS_KEY); this one records
+    // what the player confirmed in one instance only.
     'incompatibleResourcePacks',
     'tutorialStep',
     'joinedFirstServer',
@@ -64,8 +65,69 @@ const EXCLUDED_KEYS = new Set([
     'fullscreenResolution',
     'glDebugVerbosity',
     // Forced off on Java 21 setups (servers[].ion.launch.options), where 1.8.9's Netty can't use it
-    'useNativeTransport'
+    'useNativeTransport',
+    'skipRealms32bitWarning',
+    'hideBundleTutorial',
+    'onboardAccessibility'
 ])
+
+/** The options.txt key holding the enabled resource packs, synced as a list of pack files. */
+const RESOURCE_PACKS_KEY = 'resourcePacks'
+
+/**
+ * The groups settings sync can keep apart, per instance or everywhere. Options of the plain
+ * files (OptiFine, Iris, Sodium) take the category of their file.
+ */
+const CATEGORIES = ['controls', 'video', 'audio', 'chat', 'accessibility', 'skin', 'packs', 'shaders', 'other']
+
+const CATEGORY_KEYS = {
+    controls: ['mouseSensitivity', 'invertYMouse', 'autoJump', 'toggleCrouch', 'toggleSprint', 'discrete_mouse_scroll',
+        'mouseWheelSensitivity', 'rawMouseInput', 'touchscreen', 'sprintWindow', 'operatorItemsTab'],
+    video: ['renderDistance', 'simulationDistance', 'graphicsMode', 'maxFps', 'enableVsync', 'gamma', 'ao', 'entityShadows',
+        'particles', 'mipmapLevels', 'biomeBlendRadius', 'renderClouds', 'cloudRange', 'fullscreen', 'bobView',
+        'entityDistanceScaling', 'prioritizeChunkUpdates', 'guiScale', 'fov', 'attackIndicator', 'useVbo', 'fboEnable',
+        'anaglyph3d', 'inactivityFpsLimit', 'chunkSectionFadeInTime', 'textureFiltering', 'overrideWidth', 'overrideHeight',
+        'heldItemTooltips', 'maxAnisotropy', 'vignette', 'improvedTransparency', 'cutoutLeaves', 'vsync'],
+    audio: ['soundDevice', 'showSubtitles', 'directionalAudio', 'musicFrequency', 'showNowPlayingToast', 'musicToast'],
+    chat: ['chatVisibility', 'chatColors', 'chatLinks', 'chatLinksPrompt', 'chatOpacity', 'chatScale', 'chatWidth',
+        'chatHeightFocused', 'chatHeightUnfocused', 'chatLineSpacing', 'chatDelay', 'textBackgroundOpacity',
+        'backgroundForChatOnly', 'hideMatchedNames', 'onlyShowSecureChat', 'autoSuggestions', 'saveChatDrafts'],
+    accessibility: ['narrator', 'highContrast', 'damageTiltStrength', 'darknessEffectScale', 'hideLightningFlashes',
+        'notificationDisplayTime', 'panoramaScrollSpeed', 'glintSpeed', 'glintStrength', 'screenEffectScale',
+        'fovEffectScale', 'showAutosaveIndicator', 'darkMojangStudiosBackground', 'menuBackgroundBlurriness',
+        'highContrastBlockOutline', 'hideSplashTexts', 'japaneseGlyphVariants', 'rotateWithMinecart'],
+    skin: ['mainHand'],
+    packs: [RESOURCE_PACKS_KEY]
+}
+
+const CATEGORY_OF = new Map()
+for(const [category, keys] of Object.entries(CATEGORY_KEYS)){
+    for(const key of keys){
+        CATEGORY_OF.set(key, category)
+    }
+}
+
+/**
+ * The category of a canonical options.txt key.
+ *
+ * @param {string} key
+ * @returns {string} One of CATEGORIES.
+ */
+function categoryOf(key){
+    if(key.startsWith('key_')){
+        return 'controls'
+    }
+    if(key.startsWith('soundCategory_')){
+        return 'audio'
+    }
+    if(key.startsWith('modelPart_')){
+        return 'skin'
+    }
+    if(key.startsWith('chat')){
+        return 'chat'
+    }
+    return CATEGORY_OF.get(key) || 'other'
+}
 
 /**
  * Options whose value is a string in every version. Needed when seeding a modern file, where
@@ -320,6 +382,62 @@ function detectFormat(entries, mcVersion){
     return { modern: true, dataVersion: null }
 }
 
+/**
+ * Read a resource pack list (the value of resourcePacks).
+ *
+ * @returns {string[]|null} Null when the value is not a list.
+ */
+function parsePackList(value){
+    if(typeof value !== 'string'){
+        return null
+    }
+    try {
+        const list = JSON.parse(value)
+        return Array.isArray(list) && list.every(x => typeof x === 'string') ? list : null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * The pack files of a resourcePacks list, without built-in packs. From 1.13 files are listed as
+ * `file/<name>` next to built-in packs (vanilla, mod_resources, fabric); before that only files
+ * were listed, by name.
+ */
+function packFilesOf(list, modern){
+    return modern ? list.filter(x => x.startsWith('file/')).map(x => x.substring(5)) : [...list]
+}
+
+/**
+ * Merge two orderings: `primary` as it is, plus the entries of `previous` that `keep` accepts,
+ * each placed after the entry it followed before. Used for pack lists, where a pack that is not
+ * installed in one instance must keep its place in the others.
+ *
+ * @param {string[]} primary
+ * @param {string[]} previous
+ * @param {function(string): boolean} keep
+ * @returns {string[]}
+ */
+function mergeOrder(primary, previous, keep){
+    const out = [...primary]
+    for(let i = 0; i < previous.length; i++){
+        const item = previous[i]
+        if(!keep(item) || out.includes(item)){
+            continue
+        }
+        let at = 0
+        for(let j = i - 1; j >= 0; j--){
+            const idx = out.indexOf(previous[j])
+            if(idx !== -1){
+                at = idx + 1
+                break
+            }
+        }
+        out.splice(at, 0, item)
+    }
+    return out
+}
+
 function isQuoted(value){
     return typeof value === 'string' && value.length >= 2 && value.startsWith('"') && value.endsWith('"')
 }
@@ -373,6 +491,10 @@ function needsQuotes(key, value){
 function toCanonical(key, value, format){
     if(EXCLUDED_KEYS.has(key)){
         return null
+    }
+    if(key === RESOURCE_PACKS_KEY){
+        const list = parsePackList(value)
+        return list == null ? null : { key, value: JSON.stringify(packFilesOf(list, format.modern)) }
     }
     if(key.startsWith('key_')){
         const ckey = key === 'key_key.swapHands' ? 'key_key.swapOffhand' : key
@@ -473,6 +595,10 @@ function fromCanonical(ckey, cvalue, target){
     const current = target.existing != null ? target.existing[key] : undefined
     const dv = target.dataVersion
 
+    if(key === RESOURCE_PACKS_KEY){
+        return packListFor(cvalue, current, target)
+    }
+
     if(key.startsWith('key_')){
         if(target.modern){
             return { key, value: cvalue }
@@ -516,6 +642,43 @@ function fromCanonical(ckey, cvalue, target){
 }
 
 /**
+ * Render the synced pack list for a target. Only packs installed in the target are listed;
+ * packs the target lists but does not have are left in place, and so are its built-in packs.
+ * Without knowing which packs the target has, nothing is written.
+ */
+function packListFor(cvalue, current, target){
+    const available = target.availablePacks
+    const wanted = parsePackList(cvalue)
+    if(available == null || wanted == null){
+        return null
+    }
+    const files = wanted.filter(name => available.has(name))
+    if(current === undefined){
+        // A new file: Minecraft and the mod loaders add their required packs themselves.
+        if(files.length === 0){
+            return null
+        }
+        return { key: RESOURCE_PACKS_KEY, value: JSON.stringify(target.modern ? ['vanilla', ...files.map(f => `file/${f}`)] : files) }
+    }
+    const list = parsePackList(current)
+    if(list == null){
+        return null
+    }
+    const own = packFilesOf(list, target.modern)
+    const merged = mergeOrder(files, own, name => !available.has(name))
+    if(!target.modern){
+        return { key: RESOURCE_PACKS_KEY, value: JSON.stringify(merged) }
+    }
+    // Built-in packs keep their place around the files: those listed before the first file stay
+    // before them, the rest after.
+    const firstFile = list.findIndex(x => x.startsWith('file/'))
+    const builtins = list.filter(x => !x.startsWith('file/'))
+    const before = firstFile === -1 ? builtins : list.slice(0, firstFile).filter(x => !x.startsWith('file/'))
+    const after = builtins.filter(x => !before.includes(x))
+    return { key: RESOURCE_PACKS_KEY, value: JSON.stringify([...before, ...merged.map(f => `file/${f}`), ...after]) }
+}
+
+/**
  * Update an existing options.txt with canonical values. Only options the file already contains
  * are changed, so an instance never receives options its Minecraft version or mods do not know.
  * Unknown lines, order and line endings are preserved.
@@ -524,13 +687,15 @@ function fromCanonical(ckey, cvalue, target){
  * @param {Object<string, string>} canonical The canonical options to apply.
  * @param {string} [mcVersion] The instance's Minecraft version, used when the file's format
  *        cannot be read from the file itself.
+ * @param {{availablePacks?: Set<string>}} [extra] The pack files installed in the instance, needed
+ *        to write the enabled pack list.
  * @returns {{text: string, changed: boolean, format: {modern: boolean, dataVersion: number|null}}}
  */
-function applyCanonical(text, canonical, mcVersion){
+function applyCanonical(text, canonical, mcVersion, extra = {}){
     const parsed = parseOptions(text)
     const existing = entriesOf(parsed)
     const format = detectFormat(existing, mcVersion)
-    const target = { ...format, existing }
+    const target = { ...format, existing, availablePacks: extra.availablePacks || null }
     const updates = {}
     for(const [ckey, cvalue] of Object.entries(canonical)){
         const entry = fromCanonical(ckey, cvalue, target)
@@ -559,11 +724,11 @@ function applyCanonical(text, canonical, mcVersion){
  * @param {string} [eol] The line ending to use.
  * @returns {string|null} The file content, or null when the file cannot be built safely.
  */
-function buildOptionsFile(canonical, format, eol = '\n'){
+function buildOptionsFile(canonical, format, eol = '\n', extra = {}){
     if(format.modern && !(format.dataVersion >= MODERN_DATA_VERSION)){
         return null
     }
-    const target = { ...format, existing: null }
+    const target = { ...format, existing: null, availablePacks: extra.availablePacks || null }
     const lines = []
     if(format.dataVersion > 0){
         lines.push(`version:${format.dataVersion}`)
@@ -599,9 +764,82 @@ function applyPlain(text, values, sep){
     return { text: changed ? serializeOptions(parsed) : text, changed }
 }
 
+/**
+ * Flatten a JSON options file (Sodium, Embeddium) into `a.b.c` keys whose values are JSON text.
+ * Arrays count as single values.
+ *
+ * @param {string} text
+ * @returns {Object<string, string>}
+ */
+function flattenJson(text){
+    const out = {}
+    const walk = (obj, prefix) => {
+        for(const [k, v] of Object.entries(obj)){
+            const key = prefix + k
+            if(v != null && typeof v === 'object' && !Array.isArray(v)){
+                walk(v, key + '.')
+            } else {
+                out[key] = JSON.stringify(v)
+            }
+        }
+    }
+    const root = JSON.parse(text)
+    if(root != null && typeof root === 'object' && !Array.isArray(root)){
+        walk(root, '')
+    }
+    return out
+}
+
+/**
+ * Update a JSON options file with flattened values, only where the file has that key already.
+ *
+ * @param {string} text
+ * @param {Object<string, string>} values As flattenJson gives them.
+ * @returns {{text: string, changed: boolean}}
+ */
+function applyJson(text, values){
+    const root = JSON.parse(text)
+    if(root == null || typeof root !== 'object' || Array.isArray(root)){
+        return { text, changed: false }
+    }
+    let changed = false
+    for(const [key, value] of Object.entries(values)){
+        const parts = key.split('.')
+        let obj = root
+        for(const part of parts.slice(0, -1)){
+            obj = obj != null && typeof obj === 'object' && !Array.isArray(obj) && Object.prototype.hasOwnProperty.call(obj, part) ? obj[part] : null
+        }
+        const last = parts[parts.length - 1]
+        if(obj == null || typeof obj !== 'object' || Array.isArray(obj) || !Object.prototype.hasOwnProperty.call(obj, last)){
+            continue
+        }
+        if(JSON.stringify(obj[last]) === value){
+            continue
+        }
+        try {
+            obj[last] = JSON.parse(value)
+            changed = true
+        } catch {
+            // A value that is not JSON never came from flattenJson; leave the key alone.
+        }
+    }
+    if(!changed){
+        return { text, changed }
+    }
+    const eol = text.includes('\r\n') ? '\r\n' : '\n'
+    return { text: JSON.stringify(root, null, 2).replace(/\n/g, eol) + (/\r?\n$/.test(text) ? eol : ''), changed }
+}
+
 module.exports = {
     MODERN_DATA_VERSION,
     EXCLUDED_KEYS,
+    RESOURCE_PACKS_KEY,
+    CATEGORIES,
+    categoryOf,
+    parsePackList,
+    mergeOrder,
+    flattenJson,
+    applyJson,
     dataVersionForMinecraft,
     minecraftForDataVersion,
     isModernMinecraft,

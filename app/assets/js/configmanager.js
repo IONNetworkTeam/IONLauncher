@@ -91,6 +91,9 @@ const DEFAULT_CONFIG = {
             excludedServers: [],
             sharePacks: true,
             packModes: {},
+            excludedCategories: [],
+            serverCategories: {},
+            shaderSelection: false,
             external: {
                 path: '',
                 direction: 'import'
@@ -968,6 +971,69 @@ exports.setPackMode = function(packName, mode){
     } else {
         config.settings.settingsSync.packModes[packName] = mode
     }
+}
+
+/**
+ * Get the setting categories that are never synced (see mcoptions.CATEGORIES).
+ *
+ * @returns {string[]}
+ */
+exports.getSyncExcludedCategories = function(){
+    return [...(config.settings.settingsSync.excludedCategories || [])]
+}
+
+/**
+ * Set the setting categories that are never synced.
+ *
+ * @param {string[]} categories
+ */
+exports.setSyncExcludedCategories = function(categories){
+    config.settings.settingsSync.excludedCategories = [...new Set(categories)]
+}
+
+/**
+ * Get the setting categories a server keeps to itself.
+ *
+ * @param {string} serverid The server id.
+ * @returns {string[]}
+ */
+exports.getSyncServerCategories = function(serverid){
+    const map = config.settings.settingsSync.serverCategories || {}
+    return [...(map[serverid] || [])]
+}
+
+/**
+ * Set the setting categories a server keeps to itself.
+ *
+ * @param {string} serverid The server id.
+ * @param {string[]} categories An empty list syncs everything.
+ */
+exports.setSyncServerCategories = function(serverid, categories){
+    const map = config.settings.settingsSync.serverCategories || (config.settings.settingsSync.serverCategories = {})
+    if(categories.length === 0){
+        delete map[serverid]
+    } else {
+        map[serverid] = [...new Set(categories)]
+    }
+}
+
+/**
+ * Check if the selected shader pack is the same in every modpack that has it.
+ *
+ * @param {boolean} def Optional. If true, the default value will be returned.
+ * @returns {boolean}
+ */
+exports.getSyncShaderSelection = function(def = false){
+    return !def ? config.settings.settingsSync.shaderSelection === true : DEFAULT_CONFIG.settings.settingsSync.shaderSelection
+}
+
+/**
+ * Change whether the selected shader pack is synced.
+ *
+ * @param {boolean} enabled
+ */
+exports.setSyncShaderSelection = function(enabled){
+    config.settings.settingsSync.shaderSelection = enabled
 }
 
 /**

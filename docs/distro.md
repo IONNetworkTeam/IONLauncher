@@ -76,6 +76,28 @@ A URL to a RSS feed. Used for loading news.
 
 ---
 
+### `DistroIndex.ion: object`
+
+ION's own extensions for the whole distribution. Optional, and so is every field in it. Written by
+IONLauncherManager from the Distribution page.
+
+##### `DistroIndex.ion.settingsSync: boolean`
+
+`false` switches settings sync off for every player, overriding their own choice: the launcher
+neither reads nor writes any instance's settings or packs. Meant as an emergency switch when a
+launcher release syncs wrongly. Absent or `true` leaves the choice to the player.
+
+##### `DistroIndex.ion.packSharing: boolean`
+
+`false` switches resource and shader pack sharing off for every player. Settings still sync.
+
+```JSON
+"ion": {
+    "settingsSync": false,
+    "packSharing": false
+}
+```
+
 ## Server Object
 
 #### Example

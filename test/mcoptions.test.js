@@ -94,7 +94,7 @@ test('reads a 1.8 file into canonical form', () => {
     assert.equal(canonical['key_key.forward'], 'key.keyboard.w')
     assert.equal(canonical['key_key.sneak'], 'key.keyboard.left.shift')
     assert.equal(canonical['key_key.hotbar.1'], 'key.keyboard.1')
-    assert.equal(canonical.resourcePacks, undefined)
+    assert.equal(canonical.resourcePacks, '["Faithful.zip"]', 'the enabled packs, as a list of files')
     assert.equal(canonical.lastServer, undefined)
     assert.equal(canonical.version, undefined)
 })
@@ -249,4 +249,95 @@ test('applies plain key/value files such as optionsshaders.txt', () => {
     const text = '#Thu Jan 01 00:00:00 CET 2026\nshaderPack=Sildurs.zip\nshadowResolution=2048\n'
     const result = mc.applyPlain(text, { shadowResolution: '4096', unknownKey: '1' }, '=')
     assert.equal(result.text, '#Thu Jan 01 00:00:00 CET 2026\nshaderPack=Sildurs.zip\nshadowResolution=4096\n')
+})
+
+test('the enabled pack list travels as files and keeps what the target has on its own', () => {
+    const modern = { modern: true }
+    assert.equal(mc.toCanonical('resourcePacks', '["vanilla","fabric","file/A.zip","file/B"]', modern).value, '["A.zip","B"]')
+    assert.equal(mc.toCanonical('resourcePacks', '["A.zip"]', { modern: false }).value, '["A.zip"]')
+    assert.equal(mc.toCanonical('resourcePacks', 'garbage', modern), null)
+
+    const text = 'version:3955\nresourcePacks:["vanilla","mod_resources","file/Own.zip","file/A.zip"]\n'
+    const result = mc.applyCanonical(text, { resourcePacks: '["B.zip","A.zip","C.zip"]' }, '1.21.1', { availablePacks: new Set(['A.zip', 'B.zip']) })
+    assert.equal(mc.entriesOf(mc.parseOptions(result.text)).resourcePacks, '["vanilla","mod_resources","file/Own.zip","file/B.zip","file/A.zip"]',
+        'C.zip is not installed there; Own.zip is the player\'s own and keeps its place')
+
+    const legacy = mc.applyCanonical('resourcePacks:[]\n', { resourcePacks: '["A.zip"]' }, '1.8.9', { availablePacks: new Set(['A.zip']) })
+    assert.equal(mc.entriesOf(mc.parseOptions(legacy.text)).resourcePacks, '["A.zip"]')
+
+    const unknown = mc.applyCanonical(text, { resourcePacks: '["B.zip"]' }, '1.21.1')
+    assert.equal(unknown.changed, false, 'without knowing the installed packs the list is left alone')
+
+    const seeded = mc.buildOptionsFile({ resourcePacks: '["A.zip","Z.zip"]', fov: '0.0' }, { modern: true, dataVersion: 3955 }, '\n', { availablePacks: new Set(['A.zip']) })
+    assert.match(seeded, /^resourcePacks:\["vanilla","file\/A.zip"\]$/m)
+})
+
+test('merges orderings, keeping entries in their place', () => {
+    assert.deepEqual(mc.mergeOrder(['B', 'A'], ['X', 'A', 'Y', 'B'], x => x === 'X' || x === 'Y'), ['X', 'B', 'A', 'Y'])
+    assert.deepEqual(mc.mergeOrder([], ['X'], () => true), ['X'])
+})
+
+test('sorts options into categories', () => {
+    assert.equal(mc.categoryOf('key_key.jump'), 'controls')
+    assert.equal(mc.categoryOf('renderDistance'), 'video')
+    assert.equal(mc.categoryOf('soundCategory_music'), 'audio')
+    assert.equal(mc.categoryOf('chatScale'), 'chat')
+    assert.equal(mc.categoryOf('modelPart_cape'), 'skin')
+    assert.equal(mc.categoryOf('resourcePacks'), 'packs')
+    assert.equal(mc.categoryOf('lang'), 'other')
+    for(const c of ['controls', 'video', 'audio', 'chat', 'accessibility', 'skin', 'packs', 'other']){
+        assert.ok(mc.CATEGORIES.includes(c))
+    }
+})
+
+test('flattens and updates JSON option files key by key', () => {
+    const text = '{\n  "quality": {\n    "weather_quality": "DEFAULT",\n    "leaves_quality": "FANCY"\n  },\n  "notifications": {\n    "has_seen": true\n  }\n}\n'
+    const flat = mc.flattenJson(text)
+    assert.equal(flat['quality.weather_quality'], '"DEFAULT"')
+    assert.equal(flat['notifications.has_seen'], 'true')
+    const result = mc.applyJson(text, { 'quality.leaves_quality': '"FAST"', 'quality.unknown': '1', 'missing.key': '2' })
+    assert.equal(result.changed, true)
+    const parsed = JSON.parse(result.text)
+    assert.equal(parsed.quality.leaves_quality, 'FAST')
+    assert.equal(parsed.quality.unknown, undefined)
+    assert.equal(parsed.missing, undefined)
+    assert.ok(result.text.endsWith('\n'))
+    assert.equal(mc.applyJson(text, { 'quality.leaves_quality': '"FANCY"' }).changed, false)
+})
+
+test('translating random settings between 1.8 and modern files and back loses nothing representable', () => {
+    // A small seeded generator, so a failure can be reproduced.
+    let seed = 1234567
+    const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+    const pick = list => list[Math.floor(rand() * list.length)]
+    const keyNames = Object.keys(Array.from({ length: 222 })).map(Number).map(mc.legacyCodeToKeyName).filter(n => n != null && n !== 'key.keyboard.unknown')
+    keyNames.push('key.mouse.left', 'key.mouse.right', 'key.mouse.middle', 'key.mouse.4', 'key.mouse.5')
+    const actions = ['forward', 'back', 'left', 'right', 'jump', 'sneak', 'inventory', 'drop', 'chat', 'attack', 'use', 'pickItem']
+
+    for(let round = 0; round < 300; round++){
+        const canonical = {
+            fov: (rand() * 2 - 1).toFixed(2),
+            gamma: rand().toFixed(3),
+            renderDistance: String(2 + Math.floor(rand() * 30)),
+            graphicsMode: String(Math.floor(rand() * 2)),
+            ao: pick(['0', '2']),
+            lang: pick(['en_us', 'de_de', 'fr_fr', 'pt_br']),
+            mainHand: pick(['left', 'right']),
+            bobView: pick(['true', 'false']),
+            'key_key.swapOffhand': pick(keyNames)
+        }
+        for(const a of actions){
+            canonical[`key_key.${a}`] = pick(keyNames)
+        }
+        const legacy = mc.buildOptionsFile(canonical, { modern: false, dataVersion: 0 }, '\n')
+        const fromLegacy = mc.entriesToCanonical(mc.entriesOf(mc.parseOptions(legacy)), { modern: false })
+        const modern = mc.buildOptionsFile(fromLegacy, { modern: true, dataVersion: 3955 }, '\n')
+        const back = mc.entriesToCanonical(mc.entriesOf(mc.parseOptions(modern)), { modern: true })
+        for(const [k, v] of Object.entries(canonical)){
+            if(k === 'key_key.swapOffhand'){
+                continue // 1.8 has no off hand.
+            }
+            assert.equal(back[k], v, `round ${round}: ${k}`)
+        }
+    }
 })
