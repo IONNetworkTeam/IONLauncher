@@ -17,7 +17,7 @@
             <div id="settingsNavItemsContainer">
                 <div id="settingsNavItemsContent">
                     <button class="settingsNavItem" rSc="settingsTabMinecraft"><%- lang('settings.navMinecraft') %></button>
-                    <button class="settingsNavItem" rSc="settingsTabJava"><%- lang('settings.navJava') %></button>
+                    <button class="settingsNavItem" rSc="settingsTabJava" id="settingsNavJava"><%- lang('settings.navJava') %></button>
                     <button class="settingsNavItem" rSc="settingsTabMods"><%- lang('settings.navMods') %></button>
                     <button class="settingsNavItem" rSc="settingsTabLauncher"><%- lang('settings.navLauncher') %></button>
                     <button class="settingsNavItem" rSc="settingsTabAccount" id="settingsNavAccount" selected><%- lang('settings.navAccount') %></button>
@@ -155,7 +155,8 @@
             <div class="ws-block">
                 <div class="rt" id="settingsJavaExecDetails"><!-- Invalid Selection --></div>
                 <div class="ws-file">
-                    <input class="settingsFileSelVal field" id="settingsJavaExecVal" type="text" value="null" cValue="JavaExecutable" serverDependent disabled>
+                    <input class="settingsFileSelVal field" id="settingsJavaExecVal" type="text" value="" placeholder="<%- lang('settings.javaAutoPlaceholder') %>" cValue="JavaExecutable" serverDependent disabled>
+                    <button class="btn" id="settingsJavaExecAuto" hidden><%- lang('settings.javaAutoButton') %></button>
                     <button class="settingsFileSelButton btn" id="settingsJavaExecSel" dialogTitle="<%- lang('settings.javaExecSelDialogTitle') %>" dialogDirectory="false"><%- lang('settings.javaExecSelButtonText') %></button>
                 </div>
                 <div class="rd"><%- lang('settings.javaExecDesc') %> <strong id="settingsJavaReqDesc"><!-- Requires Java 8 x64. --></strong><br><%- lang('settings.javaPathDesc', {'pathSuffix': `bin${process.platform === 'win32' ? '\\javaw.exe' : '/java'}`}) %></div>
@@ -166,6 +167,17 @@
                 <input id="settingsJVMOptsVal" class="field ws-wide" cValue="JVMOptions" serverDependent type="text" aria-label="<%- lang('settings.jvmOptsTitle') %>">
                 <div class="rd"><%- lang('settings.jvmOptsDesc') %> <a href="#" id="settingsJvmOptsLink"><!-- Available Options --></a></div>
             </div>
+
+            <div class="gh"><h3><%- lang('settings.sectionTroubleshoot') %></h3><i></i></div>
+            <div class="row">
+                <div><div class="rt"><%- lang('settings.repairTitle') %></div><div class="rd" id="settingsRepairDesc"><%- lang('settings.repairDesc') %></div></div>
+                <button class="btn" id="settingsRepairButton"><%- lang('settings.repairButton') %></button>
+            </div>
+            <div class="ws-sub ws-sub-split">
+                <div><div class="rt"><%- lang('settings.gameLogsTitle') %></div><div class="rd"><%- lang('settings.gameLogsDesc') %></div></div>
+                <button class="settingsSyncLink" id="settingsGameLogsFolder"><%- lang('settings.gameLogsFolder') %></button>
+            </div>
+            <div id="settingsGameLogs"></div>
         </div>
 
         <%# ---- Mods ---- %>

@@ -116,6 +116,12 @@ const DEFAULT_CONFIG = {
     authenticationDatabase: {},
     modConfigurations: [],
     javaConfig: {},
+    /**
+     * How javaConfig[*].executable is read. 'managed': null means the launcher picks and installs
+     * Java itself (launch/javaruntime.js); a path is the player's own choice. Configs from before
+     * had a path that Helios' system scan picked, so loading one clears them once (see load).
+     */
+    javaSelection: 'managed',
     /** Per-repository GitHub release cache for custom mods: { [owner/repo]: { etag, release, fetchedAt } } */
     githubReleases: {},
     /** The ION addon for LabyMod (labymod.js): whether the one-time offer was shown, and the release lookup cache. */
@@ -240,12 +246,30 @@ exports.load = function(){
             fs.writeFileSync(configPath, serialize(), 'UTF-8')
         }
         if(doValidate){
+            migrateJavaSelection(config)
             config = validateKeySet(DEFAULT_CONFIG, config)
             exports.save()
         }
     }
     logger.info('Successfully Loaded')
 }
+
+/**
+ * Helios stored whatever Java its system scan found as each release's executable, so a saved path
+ * can't be told apart from one the player chose. Once, every release goes back to automatic: the
+ * launcher's own Java. Players who want their own pick it again in Settings → Java.
+ *
+ * @param {Object} raw The parsed config, before validation.
+ */
+function migrateJavaSelection(raw){
+    if(raw == null || raw.javaSelection === 'managed') return
+    for(const cfg of Object.values(raw.javaConfig ?? {})){
+        if(cfg != null && typeof cfg === 'object') cfg.executable = null
+    }
+    raw.javaSelection = 'managed'
+    logger.info('Java is now managed by the launcher; cleared the scanned Java paths.')
+}
+exports._migrateJavaSelection = migrateJavaSelection
 
 /**
  * @returns {boolean} Whether or not the manager has been loaded.
@@ -759,10 +783,10 @@ exports.setMaxRAM = function(serverid, maxRAM){
 /**
  * Retrieve the path of the Java Executable.
  * 
- * This is a resolved configuration value and defaults to null until externally assigned.
+ * Null means automatic: the launcher picks and installs Java itself (launch/javaruntime.js).
  * 
  * @param {string} serverid The server id.
- * @returns {string} The path of the Java Executable.
+ * @returns {string|null} The path of the Java Executable the player chose, or null.
  */
 exports.getJavaExecutable = function(serverid){
     return config.javaConfig[serverid].executable
@@ -775,7 +799,8 @@ exports.getJavaExecutable = function(serverid){
  * @param {string} executable The new path of the Java Executable.
  */
 exports.setJavaExecutable = function(serverid, executable){
-    config.javaConfig[serverid].executable = executable
+    // Empty (the settings field on automatic) means automatic.
+    config.javaConfig[serverid].executable = executable == null || String(executable).trim() === '' || executable === 'null' ? null : executable
 }
 
 /**

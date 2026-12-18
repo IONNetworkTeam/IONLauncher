@@ -48,6 +48,8 @@ const Slices = (() => {
     let intro = true
     let walls = { releases: {} }
     let percent = 0
+    let meta = ''          // launch_side while preparing (speed, time left) or a background update note
+    let cancellable = false // the launch can still be cancelled
     let nudged = null          // { id, until }
     const cycles = new Map()   // release id → WallCycle
     const nodes = new Map()    // release id → slice element
@@ -446,11 +448,20 @@ const Slices = (() => {
             ? Lang.queryJS(s === 'running' ? 'slices.closeToSwitch' : 'slices.switchAfter')
             : Lang.queryJS(`slices.caption.${s}`)
         cap.classList.toggle('cap-flash', !!nudgedNow)
-        document.getElementById('launch_side').textContent = s === 'idle' ? (r?.net ? Lang.queryJS('slices.joinLobby') : (r?.version ?? '')) : ''
-        // Only once the process exists; while preparing there is nothing to kill yet.
+        // Idle: the release's version, or a quiet note while it is being updated in the background.
+        // Preparing: the download speed and time left. Speed and version share the spot, so the
+        // caption row never grows.
+        const side = document.getElementById('launch_side')
+        side.textContent = s === 'idle' ? (meta || (r?.net ? Lang.queryJS('slices.joinLobby') : (r?.version ?? ''))) : (s === 'preparing' ? meta : '')
+        side.classList.toggle('is-meta', !!meta)
+        // While preparing it cancels (nothing to kill yet); once the process exists it force closes.
         const kill = document.getElementById('launch_kill')
-        kill.hidden = s !== 'starting' && s !== 'running'
-        kill.textContent = Lang.queryJS('slices.forceClose')
+        const canCancel = s === 'preparing' && cancellable
+        kill.hidden = !canCancel && s !== 'starting' && s !== 'running'
+        kill.classList.toggle('is-cancel', canCancel)
+        kill.textContent = Lang.queryJS(canCancel ? 'slices.cancel' : 'slices.forceClose')
+        // The side text sits where the button is; it steps aside while the button shows.
+        side.classList.toggle('is-shifted', !kill.hidden)
     }
 
     GameState.subscribe(() => { percent = 0; update() })
@@ -492,6 +503,10 @@ const Slices = (() => {
             update()
         },
         setPercent(p){ percent = Math.max(0, Math.min(100, p)); renderLaunch() },
+        /** Speed and time left while preparing, or a background update note while idle. */
+        setMeta(text){ if(meta !== (text || '')){ meta = text || ''; renderLaunch() } },
+        /** Whether the button beside the caption cancels the launch (files and Java are still being prepared). */
+        setCancellable(on){ cancellable = !!on; renderLaunch() },
         onOpen(fn){ openListeners.push(fn) },
         nudge
     }
