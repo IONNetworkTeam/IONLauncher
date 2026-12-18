@@ -126,6 +126,11 @@ const DEFAULT_CONFIG = {
      * had a path that Helios' system scan picked, so loading one clears them once (see load).
      */
     javaSelection: 'managed',
+    /**
+     * Marks a config that has had friends switched on once (see migrateFriendsOn). Configs from
+     * before the friend system was on by default stored friends: false.
+     */
+    friendsOn: true,
     /** Per-repository GitHub release cache for custom mods: { [owner/repo]: { etag, release, fetchedAt } } */
     githubReleases: {},
     /** The ION addon for LabyMod (labymod.js): whether the one-time offer was shown, and the release lookup cache. */
@@ -251,6 +256,7 @@ exports.load = function(){
         }
         if(doValidate){
             migrateJavaSelection(config)
+            migrateFriendsOn(config)
             config = validateKeySet(DEFAULT_CONFIG, config)
             exports.save()
         }
@@ -274,6 +280,24 @@ function migrateJavaSelection(raw){
     logger.info('Java is now managed by the launcher; cleared the scanned Java paths.')
 }
 exports._migrateJavaSelection = migrateJavaSelection
+
+/**
+ * The friend system is on by default, but configs saved while it was an opt-in preview kept
+ * friends: false. Once, those configs get it switched on; turning it off in Settings → Launcher
+ * afterwards sticks.
+ *
+ * @param {Object} raw The parsed config, before validation.
+ */
+function migrateFriendsOn(raw){
+    if(raw == null || raw.friendsOn === true) return
+    raw.friendsOn = true
+    const launcher = raw.settings?.launcher
+    if(launcher != null && typeof launcher === 'object' && launcher.friends !== true){
+        launcher.friends = true
+        logger.info('The friend system is on by default now; switched it on.')
+    }
+}
+exports._migrateFriendsOn = migrateFriendsOn
 
 /**
  * @returns {boolean} Whether or not the manager has been loaded.
