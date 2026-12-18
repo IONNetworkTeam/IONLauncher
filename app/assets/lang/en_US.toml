@@ -765,6 +765,7 @@ downloadingButton = "Downloading.."
 downloadButton = 'Download from GitHub<span style="font-size: 10px;color: gray;text-shadow: none !important;">Close the launcher and run the dmg to update.</span>'
 latestVersionTitle = "You Are Running the Latest Version"
 checkForUpdatesButton = "Check for Updates"
+timeLeft = "{time} left"
 checkingForUpdatesButton = "Checking for Updates.."
 
 [js.settings.msftLogin]
@@ -796,6 +797,8 @@ kicker = "SESSION EXPIRED"
 checkingForUpdateButton = "Checking for Updates..."
 installNowButton = "Install Now"
 checkForUpdatesButton = "Check for Updates"
+downloadingButton = "Downloading.."
+retryButton = "Update check failed, try again"
 
 [js.auth.microsoft.error]
 noProfileTitle = "No Minecraft profile yet"

@@ -59,6 +59,7 @@ if(!isDev){
                 break
             case 'update-downloaded':
                 loggerAutoUpdater.info('Update ' + info.version + ' ready to be installed.')
+                settingsUpdateProgressStatus(null)
                 settingsUpdateButtonStatus(Lang.queryJS('uicore.autoUpdate.installNowButton'), false, () => {
                     if(!isDev){
                         ipcRenderer.send('autoUpdateAction', 'installUpdateNow')
@@ -76,18 +77,33 @@ if(!isDev){
                 }, 1800000)
                 ipcRenderer.send('autoUpdateAction', 'checkForUpdate')
                 break
-            case 'realerror':
-                if(info != null && info.code != null){
-                    if(info.code === 'ERR_UPDATER_INVALID_RELEASE_FEED'){
-                        loggerAutoUpdater.info('No suitable releases found.')
-                    } else if(info.code === 'ERR_XML_MISSED_ELEMENT'){
-                        loggerAutoUpdater.info('No releases found.')
-                    } else {
-                        loggerAutoUpdater.error('Error during update check..', info)
-                        loggerAutoUpdater.debug('Error Code:', info.code)
-                    }
+            case 'download-progress':
+                if(info != null && info.percent != null){
+                    settingsUpdateButtonStatus(`${Lang.queryJS('uicore.autoUpdate.downloadingButton')} ${Math.floor(info.percent)}%`, true)
+                    settingsUpdateProgressStatus(info)
                 }
                 break
+            case 'realerror': {
+                const code = info?.code
+                if(code === 'ERR_UPDATER_INVALID_RELEASE_FEED'){
+                    loggerAutoUpdater.info('No suitable releases found.')
+                } else if(code === 'ERR_XML_MISSED_ELEMENT'){
+                    loggerAutoUpdater.info('No releases found.')
+                } else {
+                    loggerAutoUpdater.error('Error during update check..', info?.message ?? info)
+                    if(code != null) loggerAutoUpdater.debug('Error Code:', code)
+                }
+                settingsUpdateProgressStatus(null)
+                // Give the button back; otherwise it stays on "Checking.." or "Downloading.." for good.
+                const failed = code === 'ERR_UPDATER_INVALID_RELEASE_FEED' || code === 'ERR_XML_MISSED_ELEMENT'
+                    ? Lang.queryJS('uicore.autoUpdate.checkForUpdatesButton')
+                    : Lang.queryJS('uicore.autoUpdate.retryButton')
+                settingsUpdateButtonStatus(failed, false, () => {
+                    ipcRenderer.send('autoUpdateAction', 'checkForUpdate')
+                    settingsUpdateButtonStatus(Lang.queryJS('uicore.autoUpdate.checkingForUpdateButton'), true)
+                })
+                break
+            }
             default:
                 loggerAutoUpdater.info('Unknown argument', arg)
                 break

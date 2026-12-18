@@ -67,9 +67,20 @@ function initAutoUpdater(event, data) {
     autoUpdater.on('checking-for-update', () => {
         event.sender.send('autoUpdateNotification', 'checking-for-update')
     })
+    autoUpdater.on('download-progress', (progress) => {
+        const { percent, bytesPerSecond, transferred, total } = progress
+        event.sender.send('autoUpdateNotification', 'download-progress', { percent, bytesPerSecond, transferred, total })
+    })
     autoUpdater.on('error', (err) => {
-        event.sender.send('autoUpdateNotification', 'realerror', err)
-    }) 
+        event.sender.send('autoUpdateNotification', 'realerror', updateErrorInfo(err))
+    })
+}
+
+/**
+ * An Error loses its code when it crosses IPC, so send the fields the renderer reads.
+ */
+function updateErrorInfo(err){
+    return { code: err?.code ?? null, message: err?.message ?? String(err) }
 }
 
 // Open channel to listen for update actions.
@@ -82,8 +93,15 @@ ipcMain.on('autoUpdateAction', (event, arg, data) => {
             break
         case 'checkForUpdate':
             autoUpdater.checkForUpdates()
+                .then(result => {
+                    // Null means the updater skipped the check (e.g. not a packaged build) and
+                    // fires no event, which would leave the button on "Checking..".
+                    if(result == null){
+                        event.sender.send('autoUpdateNotification', 'update-not-available')
+                    }
+                })
                 .catch(err => {
-                    event.sender.send('autoUpdateNotification', 'realerror', err)
+                    event.sender.send('autoUpdateNotification', 'realerror', updateErrorInfo(err))
                 })
             break
         case 'allowPrereleaseChange':
@@ -91,7 +109,7 @@ ipcMain.on('autoUpdateAction', (event, arg, data) => {
             if(setUpdateChannel(!!data) && !isDev){
                 autoUpdater.checkForUpdates()
                     .catch(err => {
-                        event.sender.send('autoUpdateNotification', 'realerror', err)
+                        event.sender.send('autoUpdateNotification', 'realerror', updateErrorInfo(err))
                     })
             }
             break

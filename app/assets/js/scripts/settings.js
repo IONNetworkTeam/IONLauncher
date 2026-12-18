@@ -474,7 +474,7 @@ function setSyncStory(el, title, body, hot){
  * Switch between the settings table and the packs table.
  */
 function bindSyncViews(){
-    const buttons = settingsSyncServersContainer.querySelectorAll('[syncview]')
+    const buttons = syncDrawerBody.querySelectorAll('[syncview]')
     for(const btn of buttons){
         btn.onclick = () => {
             for(const b of buttons){
@@ -3101,6 +3101,44 @@ function settingsUpdateButtonStatus(text, disabled = false, handler = null){
     if(handler != null){
         settingsUpdateActionButton.onclick = handler
     }
+}
+
+const settingsUpdateProgress       = document.getElementById('settingsUpdateProgress')
+const settingsUpdateProgressBar    = document.getElementById('settingsUpdateProgressBar')
+const settingsUpdateProgressAmount = document.getElementById('settingsUpdateProgressAmount')
+const settingsUpdateProgressSpeed  = document.getElementById('settingsUpdateProgressSpeed')
+
+function formatUpdateBytes(bytes){
+    return (bytes / 1048576).toFixed(1)
+}
+
+/**
+ * Show how far the launcher update download is, or hide the bar.
+ *
+ * @param {Object|null} progress electron-updater's progress (percent, bytesPerSecond, transferred, total), null to hide.
+ */
+function settingsUpdateProgressStatus(progress){
+    if(progress == null){
+        settingsUpdateProgress.style.display = 'none'
+        settingsUpdateProgressBar.style.width = '0'
+        return
+    }
+    const percent = Math.max(0, Math.min(100, progress.percent || 0))
+    settingsUpdateProgress.style.display = null
+    settingsUpdateProgressBar.style.width = `${percent}%`
+    settingsUpdateProgressAmount.textContent = progress.total
+        ? `${Math.floor(percent)}%  ·  ${formatUpdateBytes(progress.transferred || 0)} / ${formatUpdateBytes(progress.total)} MB`
+        : `${Math.floor(percent)}%`
+    let speed = ''
+    if(progress.bytesPerSecond > 0){
+        speed = `${formatUpdateBytes(progress.bytesPerSecond)} MB/s`
+        if(progress.total){
+            const secs = Math.ceil((progress.total - (progress.transferred || 0)) / progress.bytesPerSecond)
+            const left = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`
+            speed += `  ·  ${Lang.queryJS('settings.updates.timeLeft', { time: left })}`
+        }
+    }
+    settingsUpdateProgressSpeed.textContent = speed
 }
 
 /**
