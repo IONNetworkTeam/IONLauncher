@@ -11,6 +11,7 @@ const path                  = require('path')
 const ConfigManager            = require('./configmanager')
 const LaunchProfile            = require('./launchprofile')
 const JvmFlags                 = require('./jvmflags')
+const { nativesDir }           = require('./launch/natives')
 
 const logger = LoggerUtil.getLogger('ProcessBuilder')
 
@@ -783,6 +784,17 @@ class ProcessBuilder {
 
         const libArr = this.vanillaManifest.libraries
         fs.ensureDirSync(tempNativePath)
+        // 26.x looks in a subfolder of the natives folder; unpack where the version looks.
+        const extractDir = nativesDir(tempNativePath, this.vanillaManifest)
+        fs.ensureDirSync(extractDir)
+        // Unpack synchronously: the game is spawned right after this returns.
+        const extract = (name, data) => {
+            try {
+                fs.writeFileSync(path.join(extractDir, name), data)
+            } catch(err) {
+                logger.error('Error while extracting native library:', err)
+            }
+        }
         for(let i=0; i<libArr.length; i++){
             const lib = libArr[i]
             if(LaunchProfile.isLibraryExcluded(this.launchProfile, lib.name)){
@@ -817,11 +829,7 @@ class ProcessBuilder {
 
                         // Extract the file.
                         if(!shouldExclude){
-                            fs.writeFile(path.join(tempNativePath, fileName), zipEntries[i].getData(), (err) => {
-                                if(err){
-                                    logger.error('Error while extracting native library:', err)
-                                }
-                            })
+                            extract(fileName, zipEntries[i].getData())
                         }
 
                     }
@@ -868,11 +876,7 @@ class ProcessBuilder {
 
                         // Extract the file.
                         if(!shouldExclude){
-                            fs.writeFile(path.join(tempNativePath, extractName), zipEntries[i].getData(), (err) => {
-                                if(err){
-                                    logger.error('Error while extracting native library:', err)
-                                }
-                            })
+                            extract(extractName, zipEntries[i].getData())
                         }
 
                     }
