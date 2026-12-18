@@ -6,7 +6,7 @@
 /* global ConfigManager, DistroAPI, ipcRenderer, Lang, LoggerUtil, escapeHtml, Slices, GameState, TitleBar, showTab */
 const fsp = require('fs/promises')
 const pathMod = require('path')
-const { playtime, since, size, count } = require('./assets/js/panelformat')
+const { playtime, since, size, count, ratio } = require('./assets/js/panelformat')
 const ServerStatus = require('./assets/js/serverstatus')
 
 const Panels = (() => {
@@ -43,8 +43,8 @@ const Panels = (() => {
         const top = you?.topMode ? MODES.find(m => m.name === you.topMode) : null
         const rows = (l?.challenges?.today || []).filter(c => MODES.some(m => m.id === c.game) && Number.isFinite(Number(c.multiplier))).slice(0, 2).map(c => `
             <button class="ch-row" data-tab-link="challenges">
-                <img src="${modeIcon(c.game)}" alt="">
-                <span class="ch-text"><span class="ch-name">${escapeHtml(c.name)}</span><span class="mono ch-meta">${escapeHtml((MODES.find(m => m.id === c.game)?.name ?? c.game).toUpperCase())}</span></span>
+                <img src="${modeIcon(c.game)}" alt="" title="${escapeHtml(MODES.find(m => m.id === c.game)?.name ?? c.game)}">
+                <span class="ch-name">${escapeHtml(c.name)}</span>
                 <span class="mono ch-mult">×${Number(c.multiplier).toFixed(1)}</span>
             </button>`).join('')
         return `<div class="netpanel">
@@ -56,6 +56,11 @@ const Panels = (() => {
                 <div><b>${count(you?.games)}</b><span>${t('games')}</span></div>
                 <div><b class="hist-mode">${top ? `<img src="${modeIcon(top.id)}" alt="">` : ''}${escapeHtml(you?.topMode ?? '—')}</b><span>${t('mostPlayed')}</span></div>
             </div>
+            ${you && 'kills' in you ? `<div class="hist hist-more">
+                <div><b>${count(you.kills)}</b><span>${t('kills')}</span></div>
+                <div><b>${count(you.wins)}</b><span>${t('wins')}</span></div>
+                <div><b>${ratio(you.kills, you.deaths)}</b><span>${t('kd')}</span></div>
+            </div>` : ''}
             ${rows ? `<div class="np-h np-gap"><span>${t('todaysChallenges')}</span><i></i></div>${rows}` : ''}
             <div class="np-foot"><span class="mono">${l?.challenges ? t('openChallenges', { n: count(l.challenges.open) }) : ''}</span><button data-tab-link="challenges" class="np-link">${t('allChallenges')}</button></div>
         </div>`

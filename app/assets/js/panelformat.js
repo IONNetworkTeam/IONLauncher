@@ -40,4 +40,11 @@ function count(v){
     return Number.isFinite(n) && n >= 0 ? String(Math.floor(n)) : '—'
 }
 
-module.exports = { playtime, since, size, count }
+/** Kills over deaths to two places: (1000, 600) → '1.67', (12, 0) → '12.00', a missing side → '—' */
+function ratio(kills, deaths){
+    const k = Number(kills), d = Number(deaths)
+    if(kills == null || deaths == null || !Number.isFinite(k) || !Number.isFinite(d) || k < 0 || d < 0) return '—'
+    return (k / Math.max(1, d)).toFixed(2)
+}
+
+module.exports = { playtime, since, size, count, ratio }

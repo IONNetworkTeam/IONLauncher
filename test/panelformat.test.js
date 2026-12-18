@@ -40,3 +40,14 @@ test('count only ever gives a number or a dash', () => {
     assert.equal(count(-3), '—')
     assert.equal(count(2.7), '2')
 })
+
+const { ratio } = require('../app/assets/js/panelformat')
+
+test('ratio is kills over deaths, with no deaths counted as one', () => {
+    assert.equal(ratio(1000, 600), '1.67')
+    assert.equal(ratio(12, 0), '12.00')
+    assert.equal(ratio(0, 0), '0.00')
+    assert.equal(ratio(undefined, 5), '—')
+    assert.equal(ratio(5, null), '—')
+    assert.equal(ratio('x', 5), '—')
+})
