@@ -6,6 +6,7 @@
  */
 const ContentInstall      = require('./assets/js/contentinstall')
 const { ModrinthSource }  = require('./assets/js/modrinthsource')
+const ContentWatchCB      = require('./assets/js/contentwatch')
 
 const loggerContentBrowser = LoggerUtil.getLogger('ContentBrowser')
 
@@ -21,6 +22,8 @@ const ContentBrowser = (() => {
 
     let root = null
     let ctx = null
+    // The project each listed row shows, so badges can be redrawn when the folders change.
+    const projectOfRow = new WeakMap()
 
     function ago(iso){
         if(!iso) return ''
@@ -145,6 +148,7 @@ const ContentBrowser = (() => {
             changed: new Set(),
             busy: new Set(),
             kind: null,
+            unwatch: null,
             token: 0,
             offset: 0,
             total: 0,
@@ -157,13 +161,36 @@ const ContentBrowser = (() => {
         el('query').value = ''
         el('sort').value = 'relevance'
         openDialog(root)
+        const run = ctx
+        run.unwatch = ContentWatchCB.subscribe(run.instanceDir, target.mcVersion, kinds => onFoldersChanged(run, kinds))
         selectKind(kind)
         el('query').focus()
+    }
+
+    /**
+     * Files came, went or were renamed in the instance (by hand, a drop, another install): look
+     * again and redraw the badges of the listed rows, so "Installed" is always what's on disk.
+     */
+    async function onFoldersChanged(run, kinds){
+        if(ctx !== run) return
+        for(const k of kinds) delete run.state[k]
+        const kind = run.kind
+        if(!kinds.has(kind)) return
+        const state = await stateFor(kind)
+        if(ctx !== run || run.kind !== kind) return
+        for(const li of el('list').querySelectorAll('.cb-row')){
+            const project = projectOfRow.get(li)
+            if(project == null || run.busy.has(project.id)) continue
+            const status = statusOf(project, state)
+            // Leave rows whose badge is right alone (an open version picker stays open).
+            if((li.dataset.status ?? '') !== (status ?? '')) renderAction(li, project, kind, status)
+        }
     }
 
     function close(){
         if(root == null || root.hidden) return
         const changed = ctx?.changed ?? new Set()
+        ctx?.unwatch?.()
         ctx = null
         closeDialog(root)
         if(changed.size > 0) refreshSettings(changed).catch(err => loggerContentBrowser.warn('Could not refresh the Mods tab.', err))
@@ -292,12 +319,14 @@ const ContentBrowser = (() => {
             e.preventDefault()
             shell.openExternal(project.url)
         }
+        projectOfRow.set(li, project)
         renderAction(li, project, kind, statusOf(project, state))
         return li
     }
 
     function renderAction(li, project, kind, status){
         const act = li.querySelector('[data-act]')
+        li.dataset.status = ctx.busy.has(project.id) ? 'busy' : (status ?? '')
         if(ctx.busy.has(project.id)){
             act.innerHTML = `<span class="dlg-pill is-accent"><span class="cb-spin"></span>${t('installing')}</span>`
             return

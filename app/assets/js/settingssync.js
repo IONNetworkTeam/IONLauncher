@@ -1254,11 +1254,18 @@ const runningHere = new Set()
 /**
  * The outside Minecraft folder the player paired with, as a participant. Null when none is set
  * or the folder is gone.
+ *
+ * @param {{path: string, direction: string}} [choice] A pairing to describe; the saved one when
+ *        left out.
  */
-async function externalParticipant(){
+async function externalParticipant(choice){
     const ConfigManager = require('./configmanager')
     try {
-        return await ExternalMC.participantFor(ConfigManager.getExternalSync())
+        const participant = await ExternalMC.participantFor(choice != null ? choice : ConfigManager.getExternalSync())
+        if(participant != null){
+            participant.excludedCategories = ConfigManager.getSyncServerCategories(participant.id)
+        }
+        return participant
     } catch(err) {
         getLogger().warn('Could not read the paired Minecraft folder.', err)
         return null
@@ -1303,6 +1310,46 @@ async function listSharedPacks(){
         getLogger().warn('Could not list shared packs.', err)
         return []
     }
+}
+
+/**
+ * Every place a shared pack can go, for the settings UI's pack table: each modpack of the
+ * distribution and the paired outside folder. `takesPart` says whether sync runs for it at all;
+ * `resourceFormat` and `hasShaderLoader` tell whether a pack in "compatible" mode fits it. Never
+ * throws.
+ *
+ * @param {Object} distro The HeliosDistribution.
+ * @param {{path: string, direction: string}} [externalChoice] The pairing to show, when the
+ *        player changed it and has not saved yet.
+ */
+async function packTargets(distro, externalChoice){
+    const switches = distributionSwitches(distro)
+    const targets = distro.servers.map(s => ({
+        id: s.rawServer.id,
+        name: s.rawServer.name,
+        icon: s.rawServer.icon,
+        minecraftVersion: s.rawServer.minecraftVersion,
+        resourceFormat: resourceFormatForMinecraft(s.rawServer.minecraftVersion),
+        hasShaderLoader: distributionHasShaderLoader(s),
+        takesPart: switches.sync && isEnabledFor(s.rawServer),
+        external: false,
+        writeTo: true
+    }))
+    const external = await externalParticipant(externalChoice)
+    if(external != null){
+        targets.push({
+            id: external.id,
+            name: null,
+            icon: null,
+            minecraftVersion: external.minecraftVersion,
+            resourceFormat: external.minecraftVersion != null ? resourceFormatForMinecraft(external.minecraftVersion) : null,
+            hasShaderLoader: external.hasShaderLoader,
+            takesPart: switches.sync && targets.some(t => t.takesPart),
+            external: true,
+            writeTo: external.writeTo
+        })
+    }
+    return targets
 }
 
 /**
@@ -1539,6 +1586,7 @@ module.exports = {
     participatingServers,
     participants,
     listSharedPacks,
+    packTargets,
     reconcileAll,
     beforeLaunch,
     launchFailed,

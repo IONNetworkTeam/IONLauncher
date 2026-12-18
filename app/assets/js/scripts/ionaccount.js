@@ -6,7 +6,7 @@
  * Requests go through the main process (`web:account` and `web:discord` in index.js) to the website's
  * /api/launcher/account/* routes; a session lands in the web tabs' cookie, never in this page.
  */
-/* global ConfigManager, Lang, VIEWS, switchView, showTab, signedInToWebsite, webState, accountPromptOffered:writable, accountPrompt:writable */
+/* global ConfigManager, Lang, OtherMinecraft, VIEWS, switchView, showTab, signedInToWebsite, webState, accountPromptOffered:writable, accountPrompt:writable */
 const IonAccount = (() => {
     const AccountWeb = require('./assets/js/weburl')
 
@@ -73,14 +73,14 @@ const IonAccount = (() => {
      * @param {string} next The view the sign-in was asked to return to.
      */
     function after(next){
-        return next === VIEWS.ionAccount && webState?.loggedIn ? VIEWS.landing : next
+        return next === VIEWS.ionAccount && webState?.loggedIn ? OtherMinecraft.after(VIEWS.landing) : next
     }
 
-    /** Leave for the Play view, opening a website page on the way. */
+    /** Leave for the next onboarding step, or for the Play view when opening a website page on the way. */
     function finish(path){
         // The Play view's own account prompt would ask the same thing again.
         accountPromptOffered = true
-        switchView(VIEWS.ionAccount, VIEWS.landing, 500, 500, () => {
+        switchView(VIEWS.ionAccount, path ? VIEWS.landing : OtherMinecraft.after(VIEWS.landing), 500, 500, () => {
             if(path) showTab('challenges', path)
         })
     }

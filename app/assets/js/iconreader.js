@@ -233,8 +233,44 @@ function readModIcon(jarPath){
     return cached('mod', jarPath, async archive => readFirstIcon(archive, await modIconCandidates(archive)))
 }
 
+/**
+ * The names a mod jar gives itself in its metadata, display names before ids, for looking the
+ * mod up elsewhere when it carries no icon.
+ *
+ * @param {string} jarPath Path of the jar (or zip/litemod) file.
+ * @returns {Promise<string[]>}
+ */
+async function readModNames(jarPath){
+    return await cached('names', jarPath, async archive => {
+        const names = []
+        const ids = []
+        const fabric = parseJson(await archive.read('fabric.mod.json'))
+        if(fabric != null){
+            names.push(fabric.name)
+            ids.push(fabric.id)
+        }
+        const quilt = parseJson(await archive.read('quilt.mod.json'))
+        if(quilt != null && quilt.quilt_loader != null){
+            names.push(quilt.quilt_loader.metadata?.name)
+            ids.push(quilt.quilt_loader.id)
+        }
+        for(const file of ['META-INF/neoforge.mods.toml', 'META-INF/mods.toml']){
+            const text = (await archive.read(file))?.toString('utf8')
+            if(text == null) continue
+            names.push(...[...text.matchAll(/^\s*displayName\s*=\s*["']([^"']+)["']/gm)].map(m => m[1]))
+            ids.push(...readModsToml(Buffer.from(text)).ids)
+        }
+        const info = parseJson(await archive.read('mcmod.info'))
+        const list = (Array.isArray(info) ? info : Array.isArray(info?.modList) ? info.modList : []).filter(m => m != null)
+        names.push(...list.map(m => m.name))
+        ids.push(...list.map(m => m.modid))
+        return [...new Set([...names, ...ids].filter(n => typeof n === 'string' && n.trim().length > 0).map(n => n.trim()))]
+    }) ?? []
+}
+
 module.exports = {
     readPackIcon,
     readModIcon,
+    readModNames,
     pickSizedIcon
 }

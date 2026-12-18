@@ -149,10 +149,93 @@ async function optionsMinecraftVersion(gameDir){
     }
 }
 
+/** Image types Prism Launcher and MultiMC take as instance icons. */
+const ICON_EXTENSIONS = ['.png', '.svg', '.jpg', '.jpeg', '.gif', '.webp', '.ico']
+
+/**
+ * Where a Prism Launcher / MultiMC data directory keeps its instances and its custom icons;
+ * both can be moved in the launcher's settings.
+ *
+ * @returns {Promise<{instancesDir: string, iconsDir: string}>}
+ */
+async function launcherFolders(dir, cfg){
+    const settings = await readCfg(path.join(dir, cfg)) ?? {}
+    const resolve = value => path.isAbsolute(value) ? value : path.join(dir, value)
+    return {
+        instancesDir: resolve(settings.InstanceDir || 'instances'),
+        iconsDir: resolve(settings.IconsDir || 'icons')
+    }
+}
+
+/**
+ * Copies of Prism Launcher's built-in instance icons, which live inside Prism itself. Credits
+ * and licences in images/instances/CREDITS.md; Prism's own logo and those of Modrinth and
+ * NeoForge are not among them.
+ */
+const BUILTIN_ICONS_DIR = path.join(__dirname, '..', 'images', 'instances')
+const BUILTIN_ICONS = {
+    ...Object.fromEntries([
+        'bee', 'brick', 'chicken', 'creeper', 'diamond', 'dirt', 'enderman', 'enderpearl', 'fabricmc',
+        'flame', 'fox', 'ftb_logo', 'gear', 'gold', 'grass', 'herobrine', 'iron', 'magitech', 'meat',
+        'netherstar', 'planks', 'quiltmc', 'skeleton', 'squarecreeper', 'steve', 'stone', 'tnt'
+    ].map(key => [key, `${key}.svg`])),
+    forge: 'forge.png',
+    liteloader: 'liteloader.png'
+}
+
+/**
+ * The image file of a Prism / MultiMC instance's icon: one the player added to the launcher's
+ * icons folder, else the copy of the built-in icon of that name. Prism shows grass for
+ * "default" and for keys it does not know, so its instances do the same; MultiMC's own default
+ * is not among the copies, so there it is null.
+ *
+ * @param {string} iconsDir The launcher's icons folder.
+ * @param {string|undefined} iconKey The instance's iconKey from instance.cfg.
+ * @param {boolean} [prism] Whether the instance belongs to Prism Launcher.
+ * @returns {Promise<string|null>}
+ */
+async function mmcIconFile(iconsDir, iconKey, prism = true){
+    const key = iconKey || 'default'
+    if(!/[\\/]/.test(key) && !key.startsWith('.')){
+        for(const ext of ICON_EXTENSIONS){
+            const file = path.join(iconsDir, key + ext)
+            if(await fs.pathExists(file)){
+                return file
+            }
+        }
+    }
+    const builtin = BUILTIN_ICONS[key] ?? (prism ? BUILTIN_ICONS.grass : null)
+    return builtin != null ? path.join(BUILTIN_ICONS_DIR, builtin) : null
+}
+
+/**
+ * The icons folder of the launcher an instance belongs to, for an instance known only by its
+ * folder (picked by hand), and whether that launcher is Prism. Icons sit beside the instances
+ * folder unless moved; an instance whose launcher is unknown is taken for Prism's.
+ *
+ * @returns {Promise<{iconsDir: string, prism: boolean}>}
+ */
+async function iconsDirFor(instanceDir, home = os.homedir()){
+    const parent = path.dirname(instanceDir)
+    for(const { dir, cfg } of launcherDataCandidates(home)){
+        const folders = await launcherFolders(dir, cfg)
+        if(path.resolve(folders.instancesDir) === parent){
+            return { iconsDir: folders.iconsDir, prism: cfg !== 'multimc.cfg' }
+        }
+    }
+    const dataDir = path.dirname(parent)
+    for(const cfg of ['prismlauncher.cfg', 'multimc.cfg']){
+        if(await fs.pathExists(path.join(dataDir, cfg))){
+            return { iconsDir: (await launcherFolders(dataDir, cfg)).iconsDir, prism: cfg !== 'multimc.cfg' }
+        }
+    }
+    return { iconsDir: path.join(dataDir, 'icons'), prism: true }
+}
+
 /**
  * List the Prism Launcher and MultiMC instances on this computer.
  *
- * @returns {Promise<Array<{name: string, path: string, minecraftVersion: string|null, launcher: string}>>}
+ * @returns {Promise<Array<{name: string, path: string, minecraftVersion: string|null, launcher: string, icon: string|null}>>}
  */
 async function listMmcInstances(home = os.homedir()){
     const found = []
@@ -161,11 +244,7 @@ async function listMmcInstances(home = os.homedir()){
         if(!await fs.pathExists(dir)){
             continue
         }
-        const settings = await readCfg(path.join(dir, cfg))
-        let instancesDir = settings != null && settings.InstanceDir ? settings.InstanceDir : 'instances'
-        if(!path.isAbsolute(instancesDir)){
-            instancesDir = path.join(dir, instancesDir)
-        }
+        const { instancesDir, iconsDir } = await launcherFolders(dir, cfg)
         let names
         try {
             names = await fs.readdir(instancesDir)
@@ -183,7 +262,8 @@ async function listMmcInstances(home = os.homedir()){
                 name: info != null && info.name ? info.name : name,
                 path: instanceDir,
                 minecraftVersion: await mmcMinecraftVersion(instanceDir),
-                launcher: cfg === 'multimc.cfg' ? 'MultiMC' : 'Prism Launcher'
+                launcher: cfg === 'multimc.cfg' ? 'MultiMC' : 'Prism Launcher',
+                icon: await mmcIconFile(iconsDir, info?.iconKey, cfg !== 'multimc.cfg')
             })
         }
     }
@@ -195,9 +275,9 @@ async function listMmcInstances(home = os.homedir()){
  * inside one) or a plain game folder such as vanilla .minecraft.
  *
  * @param {string} folder
- * @returns {Promise<{kind: 'mmc'|'vanilla', gameDir: string, name: string, minecraftVersion: string|null, exists: boolean}>}
+ * @returns {Promise<{kind: 'mmc'|'vanilla', gameDir: string, name: string, minecraftVersion: string|null, icon: string|null, exists: boolean}>}
  */
-async function resolveFolder(folder){
+async function resolveFolder(folder, home = os.homedir()){
     const dir = path.resolve(folder)
     let instanceDir = null
     if(await isMmcInstance(dir)){
@@ -213,6 +293,7 @@ async function resolveFolder(folder){
             gameDir,
             name: info != null && info.name ? info.name : path.basename(instanceDir),
             minecraftVersion: await mmcMinecraftVersion(instanceDir) || await optionsMinecraftVersion(gameDir),
+            icon: await iconsDirFor(instanceDir, home).then(({ iconsDir, prism }) => mmcIconFile(iconsDir, info?.iconKey, prism)),
             exists: await fs.pathExists(gameDir)
         }
     }
@@ -221,8 +302,74 @@ async function resolveFolder(folder){
         gameDir: dir,
         name: path.basename(dir),
         minecraftVersion: await optionsMinecraftVersion(dir),
+        icon: null,
         exists: await fs.pathExists(dir)
     }
+}
+
+/**
+ * How many packs a game folder's resourcepacks or shaderpacks folder holds: zips and unpacked
+ * folders, not the .txt settings Iris and OptiFine keep beside shader packs.
+ */
+async function countPacks(dir){
+    let names
+    try {
+        names = await fs.readdir(dir, { withFileTypes: true })
+    } catch {
+        return 0
+    }
+    return names.filter(e => !e.name.startsWith('.') && (e.isDirectory() || e.name.toLowerCase().endsWith('.zip'))).length
+}
+
+/**
+ * What the onboarding shows about a folder: its version, its packs and when it was last played.
+ * Null when the game was never started there (no options.txt), as there is nothing to bring over.
+ *
+ * @param {{kind: 'mmc'|'vanilla', path: string, gameDir: string, name: string, launcher: string|null, minecraftVersion: string|null, icon: string|null}} source
+ */
+async function withDetails(source){
+    let stat
+    try {
+        stat = await fs.stat(path.join(source.gameDir, 'options.txt'))
+    } catch {
+        return null
+    }
+    return {
+        ...source,
+        minecraftVersion: source.minecraftVersion || await optionsMinecraftVersion(source.gameDir),
+        resourcePacks: await countPacks(path.join(source.gameDir, 'resourcepacks')),
+        shaderPacks: await countPacks(path.join(source.gameDir, 'shaderpacks')),
+        lastPlayed: stat.mtimeMs
+    }
+}
+
+/**
+ * Every Minecraft on this computer that has been played and could be paired: the official
+ * launcher's folder and each Prism / MultiMC instance, most recently played first.
+ *
+ * @returns {Promise<Array<{kind: 'mmc'|'vanilla', path: string, gameDir: string, name: string, launcher: string|null, minecraftVersion: string|null, icon: string|null, resourcePacks: number, shaderPacks: number, lastPlayed: number}>>}
+ */
+async function findSources(home = os.homedir()){
+    const candidates = []
+    const vanilla = await findVanillaDir(home)
+    if(vanilla != null){
+        candidates.push({ kind: 'vanilla', path: vanilla, gameDir: vanilla, name: path.basename(vanilla), launcher: null, minecraftVersion: null, icon: null })
+    }
+    for(const inst of await listMmcInstances(home)){
+        candidates.push({ kind: 'mmc', path: inst.path, gameDir: await mmcGameDir(inst.path), name: inst.name, launcher: inst.launcher, minecraftVersion: inst.minecraftVersion, icon: inst.icon })
+    }
+    const found = (await Promise.all(candidates.map(withDetails))).filter(s => s != null)
+    return found.sort((a, b) => b.lastPlayed - a.lastPlayed)
+}
+
+/**
+ * A folder the player picked by hand, described like findSources does. Never null: a folder that
+ * was not played yet still has nothing in it, which is shown as such.
+ */
+async function describeFolder(folder, home = os.homedir()){
+    const info = await resolveFolder(folder, home)
+    const source = { kind: info.kind, path: path.resolve(folder), gameDir: info.gameDir, name: info.name, launcher: null, minecraftVersion: info.minecraftVersion, icon: info.icon }
+    return await withDetails(source) ?? { ...source, resourcePacks: 0, shaderPacks: 0, lastPlayed: 0 }
 }
 
 /**
@@ -288,8 +435,11 @@ module.exports = {
     DIRECTIONS,
     DEFAULT_DIRECTION,
     vanillaCandidates,
+    BUILTIN_ICONS,
     findVanillaDir,
     listMmcInstances,
+    findSources,
+    describeFolder,
     resolveFolder,
     participantId,
     participantFor,

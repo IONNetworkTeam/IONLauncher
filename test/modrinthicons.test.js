@@ -5,7 +5,7 @@ const fs = require('fs-extra')
 const os = require('os')
 const path = require('path')
 
-const { ModrinthIcons, packSearchName } = require('../app/assets/js/modrinthicons')
+const { ModrinthIcons, packSearchName, modSearchName } = require('../app/assets/js/modrinthicons')
 
 let root
 
@@ -112,4 +112,32 @@ test('results are cached on disk; failures are not', async () => {
     const offline = fakeModrinth({ status: 503 })
     assert.equal(await new ModrinthIcons({ cacheFile, request: offline.request }).lookupPackIcon(file, 'shader'), 'https://cdn/p1.png')
     assert.equal(offline.calls.length, 0)
+})
+
+test('modSearchName drops version, loader and disabled suffix', () => {
+    assert.equal(modSearchName('8to25-1.2.2.jar'), '8to25')
+    assert.equal(modSearchName('sodium-fabric-0.5.8+mc1.20.1.jar'), 'sodium')
+    assert.equal(modSearchName('Xaeros_Minimap_24.0_Forge_1.20.jar.disabled'), 'Xaeros Minimap')
+})
+
+test('a mod is found by hash first, else by its metadata name', async () => {
+    const known = path.join(root, 'mods', 'a.jar')
+    await fs.outputFile(known, 'jar-a')
+    const fake = fakeModrinth({ versions: { [sha1('jar-a')]: 'p1' }, projects: { p1: 'https://cdn/a.png' }, search: [{ slug: '8to25', title: '8to25', icon_url: 'https://cdn/8to25.png' }] })
+    const icons = new ModrinthIcons({ cacheFile: path.join(root, 'c.json'), request: fake.request })
+    assert.equal(await icons.lookupModIcon(known, ['Other Name']), 'https://cdn/a.png')
+    assert.equal(fake.calls.filter(c => c.url.includes('/search')).length, 0)
+
+    const unknown = path.join(root, 'mods', '8to25-1.2.2.jar.disabled')
+    await fs.outputFile(unknown, 'jar-b')
+    assert.equal(await icons.lookupModIcon(unknown, ['8to25']), 'https://cdn/8to25.png')
+    const search = fake.calls.find(c => c.url.includes('/search'))
+    assert.match(decodeURIComponent(search.url), /project_type:mod/)
+})
+
+test('a mod Modrinth does not know has no icon', async () => {
+    const file = path.join(root, 'mods', 'OptiFine_1.8.9_HD_U_M5.jar')
+    await fs.outputFile(file, 'optifine')
+    const fake = fakeModrinth({ search: [{ slug: 'optifine-alternative', title: 'Something else', icon_url: 'https://cdn/x.png' }] })
+    assert.equal(await new ModrinthIcons({ cacheFile: path.join(root, 'c.json'), request: fake.request }).lookupModIcon(file, ['OptiFine']), null)
 })

@@ -735,6 +735,296 @@ body[data-onboarding] #onboardStage {
 @keyframes obSpin { to { transform: rotate(360deg); } }
 @keyframes obBreathe { 50% { opacity: .55; transform: scale(.9); } }
 
+/* Your other Minecraft */
+
+/* The pairing: the picked Minecraft, a wire whose dots run the chosen way, the ION star. */
+.om-bridge {
+    display: flex;
+    align-items: center;
+    margin-bottom: 26px;
+}
+.om-node {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    box-sizing: border-box;
+    border: 1px solid var(--ob-line);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .04);
+}
+.om-node svg {
+    width: 24px;
+    height: 24px;
+}
+.om-instance-icon {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+    border-radius: 6px;
+}
+.om-instance-icon-pixel {
+    image-rendering: pixelated;
+}
+.om-node-ion img {
+    width: 22px;
+    height: 22px;
+    filter: drop-shadow(0 0 12px rgba(102, 157, 241, .55));
+}
+.om-bridge.is-paired .om-node {
+    animation: omLand .7s var(--ob-ease) both;
+}
+.om-bridge.is-paired .om-node-ion {
+    animation-delay: .25s;
+}
+@keyframes omLand {
+    40% { transform: scale(1.08); border-color: rgba(119, 119, 223, .6); box-shadow: 0 0 0 4px rgba(119, 119, 223, .14); }
+}
+.om-wire {
+    position: relative;
+    width: 76px;
+    height: 16px;
+    margin: 0 8px;
+}
+.om-wire::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    border-top: 1px dashed rgba(255, 255, 255, .12);
+}
+.om-flow {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 7px;
+    height: 2px;
+    border-radius: 1px;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent);
+    opacity: 0;
+    transition: opacity .35s, top .35s var(--ob-ease);
+}
+.om-flow-in {
+    background: repeating-linear-gradient(90deg, #5EDEF2 0 6px, transparent 6px 14px);
+    animation: omFlow .7s linear infinite;
+}
+.om-flow-out {
+    background: repeating-linear-gradient(90deg, #976AE6 0 6px, transparent 6px 14px);
+    animation: omFlow .7s linear infinite reverse;
+}
+@keyframes omFlow {
+    from { background-position: 0 0; }
+    to { background-position: 14px 0; }
+}
+.om-bridge[data-direction="import"] .om-flow-in,
+.om-bridge[data-direction="export"] .om-flow-out {
+    opacity: 1;
+}
+.om-bridge[data-direction="both"] .om-flow {
+    opacity: 1;
+}
+.om-bridge[data-direction="both"] .om-flow-in { top: 4px; }
+.om-bridge[data-direction="both"] .om-flow-out { top: 10px; }
+
+.om-sources-wrap {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    margin-top: 24px;
+}
+.om-sources {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+#main .om-source {
+    display: grid;
+    grid-template-columns: 42px 1fr 18px;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    padding: 11px 16px 11px 11px;
+    border: 1px solid var(--ob-line);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .025);
+    color: var(--ob-ink);
+    text-align: left;
+    font-family: 'Geist', system-ui, sans-serif;
+    cursor: pointer;
+    animation: obRise .55s var(--ob-ease) both;
+    animation-delay: calc(.2s + var(--i) * 60ms);
+    transition: border-color .25s, background .25s, box-shadow .35s, transform .15s;
+}
+#main .om-source:hover,
+#main .om-source:focus-visible {
+    border-color: rgba(119, 119, 223, .4);
+    background: rgba(119, 119, 223, .06);
+    text-shadow: none;
+    outline: none;
+}
+#main .om-source:active {
+    transform: scale(.99);
+}
+#main .om-source[aria-checked="true"] {
+    border-color: rgba(119, 119, 223, .7);
+    background: rgba(119, 119, 223, .11);
+    box-shadow: 0 14px 30px -20px rgba(102, 157, 241, .9);
+}
+.om-source .ob-option-icon svg {
+    width: 24px;
+    height: 24px;
+}
+.om-source-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.om-source-name .ob-option-name,
+.om-source .ob-option-sub {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.om-chip {
+    flex: none;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(94, 222, 242, .12);
+    color: #8FE9F6;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+}
+.om-radio {
+    position: relative;
+    width: 18px;
+    height: 18px;
+    box-sizing: border-box;
+    border: 1.5px solid rgba(255, 255, 255, .25);
+    border-radius: 50%;
+    transition: border-color .25s;
+}
+.om-radio::after {
+    content: '';
+    position: absolute;
+    inset: -1.5px;
+    border-radius: 50%;
+    background: radial-gradient(circle, #07080b 0 3px, transparent 3.5px), var(--ob-signal);
+    transform: scale(0);
+    transition: transform .35s var(--ob-ease);
+}
+#main .om-source:hover .om-radio {
+    border-color: rgba(119, 119, 223, .7);
+}
+#main .om-source[aria-checked="true"] .om-radio::after {
+    transform: scale(1);
+}
+
+#main .om-more {
+    align-self: flex-start;
+    margin-top: 8px;
+    padding: 6px 4px;
+    border: 0;
+    background: none;
+    color: var(--ob-ink-soft);
+    font: 500 13px 'Geist', system-ui, sans-serif;
+    cursor: pointer;
+    transition: color .2s;
+}
+#main .om-more:hover,
+#main .om-more:focus-visible {
+    color: var(--ob-ink);
+    text-shadow: none;
+}
+
+.om-direction {
+    width: 100%;
+    margin-top: 22px;
+}
+.om-direction-head {
+    margin-bottom: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ob-ink-soft);
+}
+.om-seg {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    padding: 3px;
+    border: 1px solid var(--ob-line);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, .03);
+}
+.om-seg-thumb {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: calc((100% - 6px) / 3);
+    border-radius: 7px;
+    background: rgba(119, 119, 223, .2);
+    box-shadow: inset 0 0 0 1px rgba(119, 119, 223, .55);
+    transform: translateX(calc(var(--at, 0) * 100%));
+    transition: transform .45s var(--ob-ease);
+}
+#main .om-seg button {
+    position: relative;
+    height: 32px;
+    padding: 0 6px;
+    border: 0;
+    background: none;
+    color: var(--ob-ink-dim);
+    font: 500 13px 'Geist', system-ui, sans-serif;
+    cursor: pointer;
+    transition: color .25s;
+}
+#main .om-seg button:hover,
+#main .om-seg button:focus-visible {
+    color: var(--ob-ink-soft);
+    text-shadow: none;
+}
+#main .om-seg button[aria-checked="true"] {
+    color: var(--ob-ink);
+}
+#main .om-direction-text {
+    min-height: 36px;
+    margin: 8px 0 0;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--ob-ink-dim);
+}
+
+#otherMinecraftContainer .ob-primary {
+    margin-top: 18px;
+}
+.om-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    align-self: center;
+    margin-top: 8px;
+}
+#main .om-actions .ob-skip {
+    margin: 0;
+}
+.om-actions-dot {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, .25);
+}
+#main .om-later {
+    align-self: center;
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: rgba(255, 255, 255, .32);
+}
+
 /* The default 740px window and shorter: less air, smaller headline. */
 @media (max-height: 780px) {
     #main .ob-title { font-size: 32px; }
@@ -750,6 +1040,12 @@ body[data-onboarding] #onboardStage {
     #main .ob-primary { margin-top: 24px; }
     #main #loginForm .ob-title { margin-bottom: 18px; }
     .ob-field { margin-bottom: 12px; }
+    .om-bridge { margin-bottom: 18px; }
+    .om-sources-wrap { margin-top: 16px; }
+    #main .om-source { padding-top: 8px; padding-bottom: 8px; }
+    .om-direction { margin-top: 14px; }
+    #otherMinecraftContainer .ob-primary { margin-top: 12px; }
+    #main .om-later { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

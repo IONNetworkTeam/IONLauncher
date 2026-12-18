@@ -74,7 +74,7 @@ function rendererMessage(event, frame){
  * @param {Electron.BrowserWindow} deps.host The launcher window, where Join and Challenge run.
  * @param {Object} deps.logger
  */
-function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, host, logger }){
+function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, host, nativeFrame = false, logger }){
     hostWin = host
     if(initialised) return
     initialised = true
@@ -282,12 +282,12 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
         }
     }
 
-    /** The friends window: one at a time, frameless, beside the launcher. */
+    /** The friends window: one at a time, beside the launcher; frameless unless the native frame is chosen. */
     function openWindow(){
         if(friendsWin && !friendsWin.isDestroyed()){ friendsWin.focus(); return true }
         friendsWin = new BrowserWindow({
             width: 420, height: 720, minWidth: 360, minHeight: 480,
-            frame: false, backgroundColor: '#0e0f14', show: false,
+            frame: nativeFrame, backgroundColor: '#0e0f14', show: false,
             webPreferences: { nodeIntegration: true, contextIsolation: false }
         })
         friendsWin.removeMenu()

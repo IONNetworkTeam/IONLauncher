@@ -102,7 +102,9 @@ const DEFAULT_CONFIG = {
         launcher: {
             allowPrerelease: false,
             dataDirectory: dataPath,
-            friends: true
+            friends: true,
+            nativeFrame: false,
+            reduceMotion: false
         }
     },
     newsCache: {
@@ -1158,4 +1160,44 @@ exports.getFriendsEnabled = function(def = false){
  */
 exports.setFriendsEnabled = function(enabled){
     config.settings.launcher.friends = !!enabled
+}
+
+/**
+ * Whether the windows use the system's title bar and borders instead of the launcher's own.
+ * The main process reads it when it creates the windows, so a change applies after a restart.
+ *
+ * @param {boolean} def Optional. If true, the default value will be returned.
+ * @returns {boolean} Whether the native window frame is used.
+ */
+exports.getNativeFrame = function(def = false){
+    return !def ? config.settings.launcher.nativeFrame : DEFAULT_CONFIG.settings.launcher.nativeFrame
+}
+
+/**
+ * Use the system's window frame or the launcher's own.
+ *
+ * @param {boolean} enabled Whether the native window frame is used.
+ */
+exports.setNativeFrame = function(enabled){
+    config.settings.launcher.nativeFrame = !!enabled
+}
+
+/**
+ * Whether the launcher plays no animations or transitions (Settings → Launcher → Accessibility).
+ * It adds to the system's own reduced-motion setting, which the launcher always follows.
+ *
+ * @param {boolean} def Optional. If true, the default value will be returned.
+ * @returns {boolean} Whether animations are turned off.
+ */
+exports.getReduceMotion = function(def = false){
+    return !def ? config.settings.launcher.reduceMotion : DEFAULT_CONFIG.settings.launcher.reduceMotion
+}
+
+/**
+ * Turn the launcher's animations off or back on.
+ *
+ * @param {boolean} enabled Whether animations are turned off.
+ */
+exports.setReduceMotion = function(enabled){
+    config.settings.launcher.reduceMotion = !!enabled
 }

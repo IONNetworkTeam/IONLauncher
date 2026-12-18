@@ -19,6 +19,7 @@
                     <button class="settingsNavItem" rSc="settingsTabMinecraft"><%- lang('settings.navMinecraft') %></button>
                     <button class="settingsNavItem" rSc="settingsTabJava" id="settingsNavJava"><%- lang('settings.navJava') %></button>
                     <button class="settingsNavItem" rSc="settingsTabMods"><%- lang('settings.navMods') %></button>
+                    <button class="settingsNavItem" rSc="settingsTabSync"><%- lang('settings.navSync') %></button>
                     <button class="settingsNavItem" rSc="settingsTabLauncher"><%- lang('settings.navLauncher') %></button>
                     <button class="settingsNavItem" rSc="settingsTabAccount" id="settingsNavAccount" selected><%- lang('settings.navAccount') %></button>
                     <div class="settingsNavSpacer"></div>
@@ -59,62 +60,6 @@
                 <label class="toggleSwitch"><input type="checkbox" cValue="LaunchDetached"><span class="toggleSwitchSlider"></span></label>
             </div>
 
-            <div class="gh"><h3><%- lang('settings.sectionSync') %></h3><i></i></div>
-            <div class="row">
-                <div><div class="rt"><%- lang('settings.settingsSyncTitle') %></div><div class="rd"><%- lang('settings.settingsSyncDesc') %></div></div>
-                <label class="toggleSwitch"><input type="checkbox" id="settingsSyncEnabled" cValue="SettingsSyncEnabled"><span class="toggleSwitchSlider"></span></label>
-            </div>
-            <div class="rd settingsSyncNotice" id="settingsSyncNetworkNote" hidden></div>
-            <div id="settingsSyncHeld"></div>
-            <div id="settingsSyncServersContainer">
-                <div class="ws-block" id="settingsSyncCategoriesBlock">
-                    <div class="rt"><%- lang('settings.settingsSyncCategoriesTitle') %></div>
-                    <div class="rd"><%- lang('settings.settingsSyncCategoriesDesc') %></div>
-                    <div class="settingsSyncPackModes settingsSyncCats" id="settingsSyncCategories"></div>
-                </div>
-                <div class="row">
-                    <div><div class="rt"><%- lang('settings.syncShaderSelectionTitle') %></div><div class="rd"><%- lang('settings.syncShaderSelectionDesc') %></div></div>
-                    <label class="toggleSwitch"><input type="checkbox" id="settingsSyncShaderSelection" cValue="SyncShaderSelection"><span class="toggleSwitchSlider"></span></label>
-                </div>
-                <div class="ws-sub"><div class="rt"><%- lang('settings.settingsSyncServersHeader') %></div><div class="rd" id="settingsSyncServersDesc"><%- lang('settings.settingsSyncServersDesc') %></div></div>
-                <div id="settingsSyncServersContent"></div>
-                <div class="ws-sub"><div class="rt"><%- lang('settings.externalSyncHeader') %></div><div class="rd"><%- lang('settings.externalSyncDesc') %></div></div>
-                <div class="ws-block">
-                    <div class="rt"><%- lang('settings.externalSyncSourceTitle') %></div>
-                    <div class="ws-file">
-                        <div class="settingsSelectContainer" id="settingsSyncExternalSelect">
-                            <div class="settingsSelectSelected field" id="settingsSyncExternalSelected"></div>
-                            <div class="settingsSelectOptions" id="settingsSyncExternalOptions" hidden></div>
-                        </div>
-                        <button id="settingsSyncExternalBrowse" class="btn"><%- lang('settings.chooseFolder') %></button>
-                    </div>
-                    <div class="rd" id="settingsSyncExternalInfo"></div>
-                </div>
-                <div class="row" id="settingsSyncExternalDirectionRow">
-                    <div><div class="rt"><%- lang('settings.externalSyncDirectionTitle') %></div><div class="rd" id="settingsSyncExternalDirectionDesc"></div></div>
-                    <div class="settingsSyncPackModes" id="settingsSyncExternalDirections">
-                        <button class="settingsSyncPackMode" direction="import"><%- lang('settings.externalSyncDirectionImport') %></button>
-                        <button class="settingsSyncPackMode" direction="both"><%- lang('settings.externalSyncDirectionBoth') %></button>
-                        <button class="settingsSyncPackMode" direction="export"><%- lang('settings.externalSyncDirectionExport') %></button>
-                    </div>
-                </div>
-                <div class="row settingsSyncPacksField">
-                    <div><div class="rt"><%- lang('settings.sharePacksTitle') %></div><div class="rd"><%- lang('settings.sharePacksDesc') %></div></div>
-                    <label class="toggleSwitch"><input type="checkbox" id="settingsSharePacks" cValue="SharePacks"><span class="toggleSwitchSlider"></span></label>
-                </div>
-                <div id="settingsSyncPacksContainer">
-                    <div class="ws-sub"><div class="rt"><%- lang('settings.sharedPacksHeader') %></div><div class="rd" id="settingsSyncPacksDesc"><%- lang('settings.sharedPacksDesc') %></div></div>
-                    <div id="settingsSyncPacksContent"></div>
-                    <div id="settingsSyncTrashContainer" hidden>
-                        <div class="ws-sub"><div class="rt"><%- lang('settings.packTrashHeader') %></div><div class="rd"><%- lang('settings.packTrashDesc') %></div></div>
-                        <div id="settingsSyncTrashContent"></div>
-                    </div>
-                </div>
-                <div class="row" id="settingsSyncLastRow">
-                    <div><div class="rt"><%- lang('settings.settingsSyncLastTitle') %></div><div class="rd" id="settingsSyncLastInfo"></div></div>
-                    <button id="settingsSyncUndo" class="btn" hidden><%- lang('settings.settingsSyncUndo') %></button>
-                </div>
-            </div>
         </div>
 
         <%# ---- Java ---- %>
@@ -226,12 +171,63 @@
             </div>
         </div>
 
+        <%# ---- Sync ---- %>
+        <%# The simple page; the tables and the rarer choices are in the Advanced panel (#syncDrawer, below). %>
+        <div id="settingsTabSync" class="settingsTab" style="display: none;">
+            <div class="row">
+                <div><div class="rt"><%- lang('settings.settingsSyncTitle') %></div><div class="rd"><%- lang('settings.settingsSyncDesc') %></div></div>
+                <label class="toggleSwitch"><input type="checkbox" id="settingsSyncEnabled" cValue="SettingsSyncEnabled"><span class="toggleSwitchSlider"></span></label>
+            </div>
+            <div class="rd settingsSyncNotice" id="settingsSyncNetworkNote" hidden></div>
+            <div id="settingsSyncHeld"></div>
+            <div id="settingsSyncServersContainer">
+                <div class="ws-sub"><div class="rt"><%- lang('settings.syncModpacksHeader') %></div><div class="rd"><%- lang('settings.syncModpacksDesc') %></div></div>
+                <div id="syncSimpleList"></div>
+                <div class="ws-sub"><div class="rt"><%- lang('settings.externalSyncHeader') %></div><div class="rd"><%- lang('settings.externalSyncDesc') %></div></div>
+                <div class="ws-block">
+                    <div class="rt"><%- lang('settings.externalSyncSourceTitle') %></div>
+                    <div class="ws-file">
+                        <div class="settingsSelectContainer" id="settingsSyncExternalSelect">
+                            <div class="settingsSelectSelected field" id="settingsSyncExternalSelected"></div>
+                            <div class="settingsSelectOptions" id="settingsSyncExternalOptions" hidden></div>
+                        </div>
+                        <button id="settingsSyncExternalBrowse" class="btn"><%- lang('settings.chooseFolder') %></button>
+                    </div>
+                    <div class="rd" id="settingsSyncExternalInfo"></div>
+                </div>
+                <div class="row settingsSyncPacksField">
+                    <div><div class="rt"><%- lang('settings.sharePacksTitle') %></div><div class="rd"><%- lang('settings.sharePacksDesc') %></div></div>
+                    <label class="toggleSwitch"><input type="checkbox" id="settingsSharePacks" cValue="SharePacks"><span class="toggleSwitchSlider"></span></label>
+                </div>
+                <div class="row">
+                    <div><div class="rt"><%- lang('settings.syncAdvancedTitle') %></div><div class="rd" id="syncAdvancedSummary"><%- lang('settings.syncAdvancedDesc') %></div></div>
+                    <button id="syncAdvancedOpen" class="btn syncAdvancedOpen"><%- lang('settings.syncAdvancedOpen') %><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+                </div>
+                <div class="row" id="settingsSyncLastRow">
+                    <div><div class="rt"><%- lang('settings.settingsSyncLastTitle') %></div><div class="rd" id="settingsSyncLastInfo"></div></div>
+                    <button id="settingsSyncUndo" class="btn" hidden><%- lang('settings.settingsSyncUndo') %></button>
+                </div>
+            </div>
+        </div>
+
         <%# ---- Launcher ---- %>
         <div id="settingsTabLauncher" class="settingsTab" style="display: none;">
             <div class="gh"><h3><%- lang('settings.sectionChannel') %></h3><i></i></div>
             <div class="row">
                 <div><div class="rt"><%- lang('settings.allowPrereleaseTitle') %></div><div class="rd"><%- lang('settings.allowPrereleaseDesc') %></div></div>
                 <label class="toggleSwitch"><input type="checkbox" cValue="AllowPrerelease"><span class="toggleSwitchSlider"></span></label>
+            </div>
+
+            <div class="gh"><h3><%- lang('settings.sectionWindowFrame') %></h3><i></i></div>
+            <div class="row">
+                <div><div class="rt"><%- lang('settings.nativeFrameTitle') %></div><div class="rd"><%- lang('settings.nativeFrameDesc') %></div></div>
+                <label class="toggleSwitch"><input type="checkbox" cValue="NativeFrame"><span class="toggleSwitchSlider"></span></label>
+            </div>
+
+            <div class="gh"><h3><%- lang('settings.sectionAccessibility') %></h3><i></i></div>
+            <div class="row">
+                <div><div class="rt"><%- lang('settings.reduceMotionTitle') %></div><div class="rd"><%- lang('settings.reduceMotionDesc') %></div></div>
+                <label class="toggleSwitch"><input type="checkbox" cValue="ReduceMotion"><span class="toggleSwitchSlider"></span></label>
             </div>
 
             <div class="gh"><h3><%- lang('settings.friends.section') %></h3><i></i></div>
@@ -313,6 +309,8 @@
                 <a href="<%- lang('settings.supportLink') %>" class="settingsAboutButton btn"><%- lang('settings.support') %></a>
                 <a href="#" id="settingsAboutDevToolsButton" class="settingsAboutButton btn"><%- lang('settings.devToolsConsole') %></a>
             </div>
+            <div class="gh"><h3><%- lang('settings.creditsHeader') %></h3><i></i></div>
+            <div class="rd"><%- lang('settings.creditsInstanceIcons') %></div>
             <div class="settingsChangelogContainer">
                 <div class="gh"><h3><%- lang('settings.releaseNotes') %></h3><i></i></div>
                 <div class="settingsChangelogContent">
@@ -347,6 +345,62 @@
                 </div>
             </div>
         </div>
+    </div>
+    <%# ---- Advanced sync: slides in over the Sync tab (settings.js, workspace.css) ---- %>
+    <div id="syncDrawer" hidden>
+        <div class="syncDrawerScrim"></div>
+        <section class="syncDrawerPanel" role="dialog" aria-modal="true" aria-labelledby="syncDrawerTitle" tabindex="-1">
+            <header class="syncDrawerHead">
+                <div><h2 id="syncDrawerTitle"><%- lang('settings.syncDrawerTitle') %></h2><div class="rd"><%- lang('settings.syncDrawerDesc') %></div></div>
+                <button class="syncDrawerClose" aria-label="<%- lang('settings.syncDrawerClose') %>"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+            </header>
+            <div class="syncDrawerBody">
+                <div class="settingsSyncPackModes syncViews">
+                    <button class="settingsSyncPackMode" syncview="settings" selected><%- lang('settings.syncViewSettings') %></button>
+                    <button class="settingsSyncPackMode" syncview="packs"><%- lang('settings.syncViewPacks') %></button>
+                </div>
+
+                <div id="syncSettingsView">
+                    <div class="syncIntro">
+                        <div><div class="rt"><%- lang('settings.syncTableTitle') %></div><div class="rd"><%- lang('settings.syncTableDesc') %></div></div>
+                        <div class="syncLegend">
+                            <span><i class="syncSq" shared></i><%- lang('settings.syncLegendShared') %></span>
+                            <span><i class="syncSq"></i><%- lang('settings.syncLegendOwn') %></span>
+                            <span><i class="syncSq" inactive></i><%- lang('settings.syncLegendOff') %></span>
+                        </div>
+                    </div>
+                    <div class="syncTable" id="syncSettingsTable"></div>
+                    <div class="syncStory" id="syncSettingsStory"></div>
+                    <div class="row" id="settingsSyncExternalDirectionRow">
+                        <div><div class="rt"><%- lang('settings.externalSyncDirectionTitle') %></div><div class="rd" id="settingsSyncExternalDirectionDesc"></div></div>
+                        <div class="settingsSyncPackModes" id="settingsSyncExternalDirections">
+                            <button class="settingsSyncPackMode" direction="import"><%- lang('settings.externalSyncDirectionImport') %></button>
+                            <button class="settingsSyncPackMode" direction="both"><%- lang('settings.externalSyncDirectionBoth') %></button>
+                            <button class="settingsSyncPackMode" direction="export"><%- lang('settings.externalSyncDirectionExport') %></button>
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div><div class="rt"><%- lang('settings.syncShaderSelectionTitle') %></div><div class="rd"><%- lang('settings.syncShaderSelectionDesc') %></div></div>
+                        <label class="toggleSwitch"><input type="checkbox" id="settingsSyncShaderSelection" cValue="SyncShaderSelection"><span class="toggleSwitchSlider"></span></label>
+                    </div>
+                </div>
+
+                <div id="syncPacksView" hidden>
+                    <div id="settingsSyncPacksContainer">
+                        <div class="syncIntro">
+                            <div><div class="rt"><%- lang('settings.packsTableTitle') %></div><div class="rd"><%- lang('settings.packsTableDesc') %></div></div>
+                            <div class="syncLegend" id="syncPacksLegend"></div>
+                        </div>
+                        <div class="syncTable syncPacksTable" id="settingsSyncPacksContent"></div>
+                        <div class="syncStory" id="syncPacksStory"></div>
+                        <div id="settingsSyncTrashContainer" hidden>
+                            <div class="ws-sub"><div class="rt"><%- lang('settings.packTrashHeader') %></div><div class="rd"><%- lang('settings.packTrashDesc') %></div></div>
+                            <div id="settingsSyncTrashContent"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
     </div>
     <script src="./assets/js/scripts/settings.js"></script>
     <script src="./assets/js/scripts/contentbrowser.js"></script>

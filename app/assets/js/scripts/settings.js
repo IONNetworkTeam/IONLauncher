@@ -3,9 +3,11 @@ const os     = require('os')
 const semver = require('semver')
 
 const DropinModUtil  = require('./assets/js/dropinmodutil')
+const ContentWatch   = require('./assets/js/contentwatch')
 const ExternalMC     = require('./assets/js/externalmc')
 const { CATEGORIES: SYNC_CATEGORIES } = require('./assets/js/mcoptions')
 const IconReader     = require('./assets/js/iconreader')
+const { parseRam, formatRam, ramSetting } = require('./assets/js/ramvalue')
 const { ModrinthIcons } = require('./assets/js/modrinthicons')
 const { MSFT_OPCODE, MSFT_REPLY_TYPE, MSFT_ERROR } = require('./assets/js/ipcconstants')
 
@@ -22,6 +24,10 @@ function bindSettingsSelect(){
             closeSettingsSelect(selectedDiv)
             selectedDiv.nextElementSibling.toggleAttribute('hidden')
             selectedDiv.classList.toggle('select-arrow-active')
+            const search = selectedDiv.nextElementSibling.querySelector('.settingsSelectSearch')
+            if(search != null && !selectedDiv.nextElementSibling.hidden){
+                search.focus()
+            }
         }
     }
 }
@@ -176,6 +182,33 @@ async function initSettingsValues(){
 
 }
 
+/** Whether this window was created with the native frame; the setting applies on the next start. */
+const NATIVE_FRAME_AT_START = ConfigManager.getNativeFrame()
+/** Set by saveSettingsValues when the native-frame toggle differs from the running window. */
+let nativeFrameChanged = false
+/** The value the restart was last offered for, so "Later" is not asked again on every Done. */
+let nativeFrameOffered = NATIVE_FRAME_AT_START
+
+/**
+ * Offer a restart when the window decorations setting was changed, since the main process
+ * only reads it when it creates the windows.
+ */
+function promptNativeFrameRestart(){
+    if(!nativeFrameChanged) return
+    nativeFrameChanged = false
+    nativeFrameOffered = ConfigManager.getNativeFrame()
+    setOverlayContent({
+        tone: 'info',
+        title: Lang.queryJS('settings.nativeFrame.title'),
+        description: Lang.queryJS('settings.nativeFrame.desc'),
+        acknowledge: Lang.queryJS('settings.nativeFrame.restart'),
+        dismiss: Lang.queryJS('settings.nativeFrame.later')
+    })
+    setOverlayHandler(() => ipcRenderer.send('app:relaunch'))
+    setDismissHandler(() => toggleOverlay(false))
+    toggleOverlay(true, true)
+}
+
 /**
  * Save the settings values.
  */
@@ -212,19 +245,18 @@ function saveSettingsValues(){
                     if(cVal === 'AllowPrerelease'){
                         changeAllowPrerelease(v.checked)
                     }
+                    if(cVal === 'ReduceMotion'){
+                        Motion.set(v.checked)
+                    }
+                    if(cVal === 'NativeFrame'){
+                        nativeFrameChanged = v.checked !== NATIVE_FRAME_AT_START && v.checked !== nativeFrameOffered
+                    }
                 }
             } else if(v.tagName === 'DIV'){
                 if(v.classList.contains('rangeSlider')){
                     // Special Conditions
                     if(cVal === 'MinRAM' || cVal === 'MaxRAM'){
-                        let val = Number(v.getAttribute('value'))
-                        if(val%1 > 0){
-                            val = val*1024 + 'M'
-                        } else {
-                            val = val + 'G'
-                        }
-
-                        sFnOpts.push(val)
+                        sFnOpts.push(ramSetting(Number(v.getAttribute('value'))))
                         sFn.apply(null, sFnOpts)
                     } else {
                         sFnOpts.push(v.getAttribute('value'))
@@ -290,6 +322,7 @@ async function loadSettingsIcon(tile){
     let url = iconUrl
     if(iconMod){
         url = await IconReader.readModIcon(iconMod)
+            || await modrinthIcons.lookupModIcon(iconMod, await IconReader.readModNames(iconMod))
     } else if(iconPack){
         url = await IconReader.readPackIcon(iconPack) || await modrinthIcons.lookupPackIcon(iconPack, iconKind)
     }
@@ -323,27 +356,183 @@ function loadSettingsIcons(container){
 }
 
 /**
- * Settings Sync (Minecraft tab)
+ * Settings Sync (Sync tab)
+ *
+ * Two tables. Settings: one row per modpack, plus the paired outside Minecraft, and one column
+ * per setting category; a filled square is shared, an empty one is kept to that row. Packs: one
+ * row per pack and one column per modpack. A line under each table says in words what the square
+ * under the pointer means, so nobody has to work out where a change goes.
  */
 
 const settingsSyncEnabled          = document.getElementById('settingsSyncEnabled')
 const settingsSyncServersContainer = document.getElementById('settingsSyncServersContainer')
-const settingsSyncServersContent   = document.getElementById('settingsSyncServersContent')
+const syncSettingsTable            = document.getElementById('syncSettingsTable')
+const syncSettingsStory            = document.getElementById('syncSettingsStory')
+const settingsSyncLastInfo         = document.getElementById('settingsSyncLastInfo')
+const settingsSyncUndo             = document.getElementById('settingsSyncUndo')
 
 /**
- * Grey out the per-server list while sync is off altogether.
+ * What the settings table shows and saves: categories kept apart everywhere, one row per
+ * modpack, and the categories each paired outside Minecraft keeps to itself, by participant id.
+ * Nothing is saved until it was loaded.
+ */
+let syncModel = { ready: false, off: [], rows: [], externalApart: {} }
+/** The square under the pointer, as { row, cat }, or { cat } for a column title. */
+let syncHover = null
+/** While a drag paints squares: whether it shares them or keeps them apart. */
+let syncPaint = null
+
+document.addEventListener('pointerup', () => {
+    syncPaint = null
+})
+
+const SYNC_ARROW = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h12M12 6l6 6-6 6"/></svg>'
+const SYNC_LOCK = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="9" width="10" height="8" rx="2"/><path d="M7 9V7a3 3 0 0 1 6 0v2"/></svg>'
+
+/**
+ * Grey out everything below the switch while sync is off altogether.
  */
 function refreshSettingsSyncListState(){
-    if(settingsSyncEnabled.checked){
-        settingsSyncServersContainer.removeAttribute('disabled')
+    for(const el of [settingsSyncServersContainer, syncDrawerBody]){
+        el.toggleAttribute('disabled', !settingsSyncEnabled.checked)
+    }
+}
+
+/*
+ * The Advanced panel: the two tables and the rarer choices, sliding in over the Sync tab. Its
+ * fields stay in the settings container, so Done saves them like any other.
+ */
+
+const syncDrawer     = document.getElementById('syncDrawer')
+const syncDrawerBody = syncDrawer.querySelector('.syncDrawerBody')
+
+function openSyncDrawer(){
+    syncDrawer.hidden = false
+    // One frame hidden=false without [open], so the panel slides instead of appearing.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        syncDrawer.setAttribute('open', '')
+        // Without preventScroll the browser scrolls the clipped settings container sideways to
+        // show the panel while it is still sliding in.
+        syncDrawer.querySelector('.syncDrawerPanel').focus({ preventScroll: true })
+    }))
+}
+
+function closeSyncDrawer(){
+    if(syncDrawer.hidden){
+        return
+    }
+    syncDrawer.removeAttribute('open')
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    setTimeout(() => {
+        if(!syncDrawer.hasAttribute('open')){
+            syncDrawer.hidden = true
+        }
+    }, reduce ? 0 : 320)
+    document.getElementById('syncAdvancedOpen').focus({ preventScroll: true })
+}
+
+document.getElementById('syncAdvancedOpen').onclick = openSyncDrawer
+syncDrawer.querySelector('.syncDrawerClose').onclick = closeSyncDrawer
+syncDrawer.querySelector('.syncDrawerScrim').onclick = closeSyncDrawer
+// Escape closes the panel first; only the next Escape leaves settings. Capture runs before the
+// workspace's document listener.
+window.addEventListener('keydown', e => {
+    if(e.key === 'Escape' && !syncDrawer.hidden){
+        e.stopImmediatePropagation()
+        e.preventDefault()
+        closeSyncDrawer()
+    }
+}, true)
+
+function syncCategoryLabel(category){
+    return Lang.queryJS(`settings.settingsSync.category${category.charAt(0).toUpperCase()}${category.slice(1)}`)
+}
+
+/** A column title; long names carry a soft hyphen so they fit a narrow column. */
+function syncCategoryHeader(category){
+    if(category === 'accessibility' || category === 'skin'){
+        return Lang.queryJS(`settings.settingsSync.category${category.charAt(0).toUpperCase()}${category.slice(1)}Header`)
+    }
+    return syncCategoryLabel(category)
+}
+
+/** What a category covers, in Minecraft's terms. */
+function syncCategoryHint(category){
+    return Lang.queryJS(`settings.settingsSync.hint${category.charAt(0).toUpperCase()}${category.slice(1)}`)
+}
+
+function syncList(items){
+    return new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(items)
+}
+
+function setSyncStory(el, title, body, hot){
+    el.innerHTML = `${SYNC_ARROW}<div><div class="syncStoryTitle">${escapeHtml(title)}</div><div class="syncStoryBody">${escapeHtml(body)}</div></div>`
+    el.toggleAttribute('hot', hot)
+}
+
+/**
+ * Switch between the settings table and the packs table.
+ */
+function bindSyncViews(){
+    const buttons = settingsSyncServersContainer.querySelectorAll('[syncview]')
+    for(const btn of buttons){
+        btn.onclick = () => {
+            for(const b of buttons){
+                b.toggleAttribute('selected', b === btn)
+            }
+            document.getElementById('syncSettingsView').hidden = btn.getAttribute('syncview') !== 'settings'
+            document.getElementById('syncPacksView').hidden = btn.getAttribute('syncview') !== 'packs'
+        }
+    }
+}
+
+/** The name the paired outside Minecraft goes by in the tables. */
+function externalRowName(){
+    const label = settingsSyncExternalSelected.textContent.trim()
+    return label || Lang.queryJS('settings.settingsSync.externalVanilla')
+}
+
+/** The paired outside Minecraft as a table row, or null when none is paired. */
+function syncExternalRow(){
+    if(!externalSyncChoice.path){
+        return null
+    }
+    const id = ExternalMC.participantId(externalSyncChoice.path)
+    if(syncModel.externalApart[id] == null){
+        syncModel.externalApart[id] = ConfigManager.getSyncServerCategories(id)
+    }
+    return { id, name: externalRowName(), external: true, on: true, locked: false, apart: syncModel.externalApart[id] }
+}
+
+function syncRows(){
+    const ext = syncExternalRow()
+    return ext != null ? [...syncModel.rows, ext] : syncModel.rows
+}
+
+const syncActive = r => r.on && !r.locked
+const syncGlobalOn = c => !syncModel.off.includes(c)
+const syncShares = (r, c) => syncActive(r) && syncGlobalOn(c) && !r.apart.includes(c)
+/** Whether changes made in a row travel out of it; only the outside Minecraft can say no. */
+const syncSends = r => !r.external || externalSyncChoice.direction !== 'export'
+/** Whether changes made elsewhere arrive in a row. */
+const syncTakes = r => !r.external || externalSyncChoice.direction !== 'import'
+
+function setSyncShared(rowId, cat, share){
+    const row = syncRows().find(r => r.id === rowId)
+    if(row == null || !syncActive(row) || !syncGlobalOn(cat) || syncShares(row, cat) === share){
+        return
+    }
+    const apart = share ? row.apart.filter(c => c !== cat) : [...row.apart, cat]
+    if(row.external){
+        syncModel.externalApart[row.id] = apart
     } else {
-        settingsSyncServersContainer.setAttribute('disabled', '')
+        row.apart = apart
     }
 }
 
 /**
- * Build one toggle per server so the player can keep a server's settings separate. Servers
- * whose modpack disabled sync in the distribution are shown locked.
+ * Load the settings table from the saved choices. Modpacks whose distribution disabled sync are
+ * shown locked.
  */
 async function prepareSettingsSyncList(){
     let distro
@@ -366,98 +555,310 @@ async function prepareSettingsSyncList(){
     networkNote.hidden = networkNotes.length === 0
     await refreshHeldChanges(distro)
 
-    settingsSyncCategories.innerHTML = syncCategoryButtons(SYNC_CATEGORIES.filter(c => !ConfigManager.getSyncExcludedCategories().includes(c)))
-    bindSyncCategoryButtons(settingsSyncCategories)
-
-    let html = ''
-    for(const serv of distro.servers){
-        const raw = serv.rawServer
-        const locked = SettingsSync.isLockedByDistribution(raw)
-        const checked = !locked && !ConfigManager.isSettingsSyncExcluded(raw.id)
-        const apart = ConfigManager.getSyncServerCategories(raw.id)
-        html += `<div class="settingsSyncServerBlock" syncserverblock="${raw.id}">
-        <div class="settingsSyncServer" ${locked ? 'locked' : ''}>
-            <div class="ws-item">
-                ${settingsIconTile('server', { url: raw.icon })}
-                <div class="settingsSyncServerDetails">
-                    <span class="settingsSyncServerName">${raw.name}</span>
-                    <span class="settingsSyncServerVersion">${raw.minecraftVersion}</span>
-                    ${locked ? `<span class="settingsSyncServerNote">${Lang.queryJS('settings.settingsSync.lockedNote')}</span>` : `<span class="settingsSyncServerNote settingsSyncServerCatsSummary">${describeServerCategories(apart)}</span>`}
-                </div>
-            </div>
-            <div class="settingsSyncServerControls">
-                ${locked ? '' : `<button class="settingsSyncLink settingsSyncServerCatsToggle">${Lang.queryJS('settings.settingsSync.serverCatsChoose')}</button>`}
-                <label class="toggleSwitch">
-                    <input type="checkbox" syncserver="${raw.id}" ${checked ? 'checked' : ''} ${locked ? 'disabled' : ''}>
-                    <span class="toggleSwitchSlider"></span>
-                </label>
-            </div>
-        </div>
-        ${locked ? '' : `<div class="settingsSyncPackModes settingsSyncCats settingsSyncServerCats" hidden>${syncCategoryButtons(SYNC_CATEGORIES.filter(c => !apart.includes(c)))}</div>`}
-        </div>`
-    }
-    settingsSyncServersContent.innerHTML = html
-    loadSettingsIcons(settingsSyncServersContent)
-    for(const block of settingsSyncServersContent.querySelectorAll('[syncserverblock]')){
-        const cats = block.querySelector('.settingsSyncServerCats')
-        const toggle = block.querySelector('.settingsSyncServerCatsToggle')
-        if(cats == null || toggle == null){
-            continue
-        }
-        bindSyncCategoryButtons(cats, () => {
-            block.querySelector('.settingsSyncServerCatsSummary').textContent = describeServerCategories(apartCategoriesOf(cats))
+    syncModel = {
+        ready: true,
+        off: ConfigManager.getSyncExcludedCategories(),
+        externalApart: {},
+        rows: distro.servers.map(serv => {
+            const raw = serv.rawServer
+            const locked = SettingsSync.isLockedByDistribution(raw)
+            return {
+                id: raw.id,
+                name: raw.name,
+                icon: raw.icon,
+                minecraftVersion: raw.minecraftVersion,
+                locked,
+                on: !locked && !ConfigManager.isSettingsSyncExcluded(raw.id),
+                apart: ConfigManager.getSyncServerCategories(raw.id)
+            }
         })
-        toggle.onclick = () => {
-            cats.hidden = !cats.hidden
-            toggle.textContent = Lang.queryJS(cats.hidden ? 'settings.settingsSync.serverCatsChoose' : 'settings.settingsSync.serverCatsDone')
-        }
     }
+    syncHover = null
+    bindSyncTable()
+    bindSyncViews()
     settingsSyncEnabled.onchange = refreshSettingsSyncListState
     refreshSettingsSyncListState()
     await prepareExternalSync()
+    renderSyncSettingsTable()
     await refreshLastSync()
 }
 
-const settingsSyncCategories = document.getElementById('settingsSyncCategories')
-const settingsSyncLastInfo   = document.getElementById('settingsSyncLastInfo')
-const settingsSyncUndo       = document.getElementById('settingsSyncUndo')
+function syncRowSub(r){
+    if(r.locked){
+        return Lang.queryJS('settings.settingsSync.lockedNote')
+    }
+    if(r.external){
+        return Lang.queryJS('settings.settingsSync.rowExternal')
+    }
+    if(!r.on){
+        return Lang.queryJS('settings.settingsSync.rowOff')
+    }
+    const own = r.apart.filter(syncGlobalOn).length
+    return own > 0
+        ? Lang.queryJS('settings.settingsSync.rowKeeps', { version: r.minecraftVersion, count: own })
+        : Lang.queryJS('settings.settingsSync.rowVersion', { version: r.minecraftVersion })
+}
 
-function syncCategoryLabel(category){
-    return Lang.queryJS(`settings.settingsSync.category${category.charAt(0).toUpperCase()}${category.slice(1)}`)
+function renderSyncSettingsTable(){
+    const rows = syncRows()
+    const head = SYNC_CATEGORIES.map(c => {
+        const on = syncGlobalOn(c)
+        const count = on ? Lang.queryJS('settings.settingsSync.colShared', { count: rows.filter(r => syncShares(r, c)).length }) : Lang.queryJS('settings.settingsSync.colOff')
+        return `<button class="syncCol" synccol="${c}" ${on ? '' : 'off'} title="${escapeHtml(syncCategoryHint(c))}"><span>${escapeHtml(syncCategoryHeader(c))}</span><small>${escapeHtml(count)}</small></button>`
+    }).join('')
+    const dirLabel = Lang.queryEJS(`settings.externalSyncDirection${externalSyncChoice.direction.charAt(0).toUpperCase()}${externalSyncChoice.direction.slice(1)}`)
+    const body = rows.map(r => {
+        let control
+        if(r.locked){
+            control = `<span class="syncLock" title="${escapeHtml(Lang.queryJS('settings.settingsSync.lockedNote'))}">${SYNC_LOCK}</span>`
+        } else if(r.external){
+            control = ''
+        } else {
+            control = `<label class="toggleSwitch"><input type="checkbox" syncrowtoggle aria-label="${escapeHtml(r.name)}" ${r.on ? 'checked' : ''}><span class="toggleSwitchSlider"></span></label>`
+        }
+        const tile = r.external ? settingsIconTile('folder') : settingsIconTile('server', { url: r.icon })
+        const cells = SYNC_CATEGORIES.map(c => {
+            if(!syncActive(r) || !syncGlobalOn(c)){
+                return `<div class="syncCell" synccat="${c}"><i class="syncSq" inactive></i></div>`
+            }
+            const on = syncShares(r, c)
+            const state = Lang.queryJS(on ? 'settings.settingsSync.squareShared' : 'settings.settingsSync.squareOwn')
+            return `<div class="syncCell" synccat="${c}"><button class="syncSq" ${on ? 'shared' : ''} aria-pressed="${on}" aria-label="${escapeHtml(`${syncCategoryLabel(c)} · ${r.name} · ${state}`)}"></button></div>`
+        }).join('')
+        return `<div class="syncRow" syncrow="${escapeHtml(r.id)}" ${r.external ? 'external' : ''} ${syncActive(r) ? '' : 'inactive'}>
+            <div class="syncRowLabel">${tile}<div class="syncRowText"><span class="syncRowName" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span><span class="syncRowSub">${escapeHtml(syncRowSub(r))}</span>${r.external ? `<button class="syncDirChip" title="${escapeHtml(Lang.queryJS('settings.settingsSync.dirChipTitle'))}">${escapeHtml(dirLabel)}</button>` : ''}</div>${control}</div>
+            ${cells}
+        </div>`
+    }).join('')
+    syncSettingsTable.innerHTML = `<div class="syncRow syncHead"><div class="syncRowLabel syncCorner">${escapeHtml(Lang.queryJS('settings.settingsSync.colModpack'))}</div>${head}</div>${body}`
+    loadSettingsIcons(syncSettingsTable)
+    markSyncHover()
+    renderSyncSimpleList()
 }
 
 /**
- * Toggle buttons, one per setting category; the selected ones are synced.
+ * The simple page's modpack list: one switch per modpack, and in words what it keeps to itself.
+ * Shares its rows with the settings table.
  */
-function syncCategoryButtons(synced){
-    return SYNC_CATEGORIES.map(c => `<button class="settingsSyncPackMode" category="${c}" ${synced.includes(c) ? 'selected' : ''}>${syncCategoryLabel(c)}</button>`).join('')
-}
-
-function bindSyncCategoryButtons(container, onChange){
-    for(const btn of container.querySelectorAll('[category]')){
-        btn.onclick = () => {
-            if(btn.hasAttribute('selected')){
-                btn.removeAttribute('selected')
-            } else {
-                btn.setAttribute('selected', '')
-            }
-            if(onChange != null){
-                onChange()
-            }
+function renderSyncSimpleList(){
+    const list = document.getElementById('syncSimpleList')
+    list.innerHTML = syncModel.rows.map(r => {
+        let sub
+        if(r.locked){
+            sub = Lang.queryJS('settings.settingsSync.lockedNote')
+        } else if(!r.on){
+            sub = Lang.queryJS('settings.settingsSync.rowOff')
+        } else {
+            const kept = SYNC_CATEGORIES.filter(c => !syncShares(r, c))
+            sub = kept.length === 0
+                ? Lang.queryJS('settings.settingsSync.simpleAll')
+                : Lang.queryJS('settings.settingsSync.simpleExcept', { list: syncList(kept.map(syncCategoryLabel)) })
+        }
+        const control = r.locked
+            ? `<span class="syncLock" title="${escapeHtml(Lang.queryJS('settings.settingsSync.lockedNote'))}">${SYNC_LOCK}</span>`
+            : `<label class="toggleSwitch"><input type="checkbox" syncrowtoggle aria-label="${escapeHtml(r.name)}" ${r.on ? 'checked' : ''}><span class="toggleSwitchSlider"></span></label>`
+        return `<div class="syncSimpleRow" syncrow="${escapeHtml(r.id)}" ${syncActive(r) ? '' : 'inactive'}>
+            <div class="ws-item">${settingsIconTile('server', { url: r.icon })}<div class="syncRowText"><span class="syncRowName">${escapeHtml(r.name)}</span><span class="syncRowSub">${escapeHtml(sub)}</span></div></div>
+            ${control}
+        </div>`
+    }).join('')
+    loadSettingsIcons(list)
+    list.onchange = e => {
+        if(e.target.hasAttribute('syncrowtoggle')){
+            setSyncRowOn(e.target.closest('[syncrow]').getAttribute('syncrow'), e.target.checked, list)
         }
     }
 }
 
-/** The categories a button group leaves out. */
-function apartCategoriesOf(container){
-    return [...container.querySelectorAll('[category]')].filter(b => !b.hasAttribute('selected')).map(b => b.getAttribute('category'))
+/** Take a modpack in or out of sync, from either list, and keep the switch focused. */
+function setSyncRowOn(id, on, container){
+    const row = syncModel.rows.find(r => r.id === id)
+    if(row == null){
+        return
+    }
+    row.on = on
+    renderSyncSettingsTable()
+    const input = container.querySelector(`[syncrow="${CSS.escape(id)}"] [syncrowtoggle]`)
+    if(input != null){
+        input.focus()
+    }
 }
 
-function describeServerCategories(apart){
-    if(apart.length === 0){
-        return Lang.queryJS('settings.settingsSync.serverCatsAll')
+/**
+ * Light up the column under the pointer and the squares a change there reaches, and say it in
+ * words below the table.
+ */
+function markSyncHover(){
+    for(const el of syncSettingsTable.querySelectorAll('[hot],[reach],[dim]')){
+        el.removeAttribute('hot')
+        el.removeAttribute('reach')
+        el.removeAttribute('dim')
     }
-    return Lang.queryJS('settings.settingsSync.serverCatsApart', { list: apart.map(c => syncCategoryLabel(c).toLowerCase()).join(', ') })
+    const h = syncHover
+    if(h == null){
+        setSyncStory(syncSettingsStory, Lang.queryJS('settings.settingsSync.storyIdleTitle'), Lang.queryJS('settings.settingsSync.storyIdleBody'), false)
+        return
+    }
+    const rows = syncRows()
+    const row = h.row != null ? rows.find(r => r.id === h.row) : null
+    for(const el of syncSettingsTable.querySelectorAll(`[synccat="${h.cat}"],[synccol="${h.cat}"]`)){
+        el.setAttribute('hot', '')
+    }
+    if(row != null && syncShares(row, h.cat) && syncSends(row)){
+        for(const r of rows){
+            const sq = syncSettingsTable.querySelector(`[syncrow="${CSS.escape(r.id)}"] [synccat="${h.cat}"] .syncSq`)
+            if(sq != null){
+                sq.setAttribute(r.id === row.id || (syncShares(r, h.cat) && syncTakes(r)) ? 'reach' : 'dim', '')
+            }
+        }
+    }
+    const [title, body] = syncStory(row, h.cat, rows)
+    setSyncStory(syncSettingsStory, title, body, true)
+}
+
+/** The two lines under the settings table for a square, or for a column title when row is null. */
+function syncStory(row, cat, rows){
+    const q = (key, vars) => Lang.queryJS(`settings.settingsSync.${key}`, vars)
+    const catName = syncCategoryLabel(cat)
+    if(row == null){
+        const hint = syncCategoryHint(cat)
+        return syncGlobalOn(cat)
+            ? [q('storyColOn', { cat: catName, count: rows.filter(r => syncShares(r, cat)).length }), q('storyColOnBody', { hint })]
+            : [q('storyColOff', { cat: catName }), q('storyColOffBody', { hint })]
+    }
+    const vars = { cat: catName, catLower: catName.toLowerCase(), name: row.name }
+    if(row.locked){
+        return [q('storyLocked', vars), q('storyLockedBody')]
+    }
+    if(!row.on){
+        return [q('storyRowOff', vars), q('storyRowOffBody')]
+    }
+    if(!syncGlobalOn(cat)){
+        return [q('storyColOff', vars), q('storyColOffBody', { hint: syncCategoryHint(cat) })]
+    }
+    if(!syncShares(row, cat)){
+        return [q('storyOwn', vars), q('storyOwnBody')]
+    }
+    if(!syncSends(row)){
+        return [q('storyNoSend', vars), q('storyNoSendBody')]
+    }
+    const reach = rows.filter(r => r.id !== row.id && syncShares(r, cat) && syncTakes(r)).map(r => r.name)
+    const keep = rows.filter(r => r.id !== row.id && syncActive(r) && r.apart.includes(cat)).map(r => r.name)
+    const title = reach.length > 0 ? q('storyReach', { ...vars, list: syncList(reach) }) : q('storyReachNone', vars)
+    let body = q('storyShareBody', vars)
+    if(keep.length > 0){
+        body = q(keep.length === 1 ? 'storyKeepsOne' : 'storyKeepsMany', { list: syncList(keep) }) + ' ' + body
+    }
+    return [title, body]
+}
+
+/**
+ * One set of listeners on the table; the table itself is redrawn on every change.
+ */
+function bindSyncTable(){
+    if(syncSettingsTable.hasAttribute('bound')){
+        return
+    }
+    syncSettingsTable.setAttribute('bound', '')
+    const squareAt = target => {
+        const sq = target.closest('.syncSq')
+        const row = target.closest('[syncrow]')
+        const cell = target.closest('[synccat]')
+        return sq != null && row != null && cell != null ? { sq, row: row.getAttribute('syncrow'), cat: cell.getAttribute('synccat') } : null
+    }
+    const focusSquare = (row, cat) => {
+        const sq = syncSettingsTable.querySelector(`[syncrow="${CSS.escape(row)}"] [synccat="${cat}"] button.syncSq`)
+        if(sq != null){
+            sq.focus()
+        }
+    }
+    syncSettingsTable.addEventListener('pointerdown', e => {
+        const at = squareAt(e.target)
+        if(at == null || at.sq.tagName !== 'BUTTON' || e.button !== 0){
+            return
+        }
+        e.preventDefault()
+        const share = !at.sq.hasAttribute('shared')
+        syncPaint = { share }
+        setSyncShared(at.row, at.cat, share)
+        syncHover = { row: at.row, cat: at.cat }
+        renderSyncSettingsTable()
+    })
+    syncSettingsTable.addEventListener('pointerover', e => {
+        const col = e.target.closest('[synccol]')
+        if(col != null){
+            syncHover = { cat: col.getAttribute('synccol') }
+            markSyncHover()
+            return
+        }
+        const at = squareAt(e.target)
+        if(at == null){
+            return
+        }
+        if(syncPaint != null && at.sq.tagName === 'BUTTON' && at.sq.hasAttribute('shared') !== syncPaint.share){
+            setSyncShared(at.row, at.cat, syncPaint.share)
+            syncHover = { row: at.row, cat: at.cat }
+            renderSyncSettingsTable()
+            return
+        }
+        if(syncHover == null || syncHover.row !== at.row || syncHover.cat !== at.cat){
+            syncHover = { row: at.row, cat: at.cat }
+            markSyncHover()
+        }
+    })
+    syncSettingsTable.addEventListener('pointerleave', () => {
+        if(syncPaint == null){
+            syncHover = null
+            markSyncHover()
+        }
+    })
+    syncSettingsTable.addEventListener('focusin', e => {
+        const at = squareAt(e.target)
+        if(at != null){
+            syncHover = { row: at.row, cat: at.cat }
+            markSyncHover()
+        }
+    })
+    syncSettingsTable.addEventListener('click', e => {
+        const col = e.target.closest('[synccol]')
+        if(col != null){
+            const c = col.getAttribute('synccol')
+            syncModel.off = syncGlobalOn(c) ? [...syncModel.off, c] : syncModel.off.filter(x => x !== c)
+            renderSyncSettingsTable()
+            syncSettingsTable.querySelector(`[synccol="${c}"]`).focus()
+            return
+        }
+        if(e.target.closest('.syncDirChip') != null){
+            const order = ExternalMC.DIRECTIONS
+            externalSyncChoice.direction = order[(order.indexOf(externalSyncChoice.direction) + 1) % order.length]
+            refreshExternalDirection()
+            syncSettingsTable.querySelector('.syncDirChip').focus()
+            return
+        }
+        // Keyboard presses arrive as clicks with no pointer; pointer presses were handled on
+        // pointerdown already.
+        const at = squareAt(e.target)
+        if(at != null && at.sq.tagName === 'BUTTON' && e.detail === 0){
+            setSyncShared(at.row, at.cat, !at.sq.hasAttribute('shared'))
+            syncHover = { row: at.row, cat: at.cat }
+            renderSyncSettingsTable()
+            focusSquare(at.row, at.cat)
+        }
+    })
+    syncSettingsTable.addEventListener('change', e => {
+        if(!e.target.hasAttribute('syncrowtoggle')){
+            return
+        }
+        setSyncRowOn(e.target.closest('[syncrow]').getAttribute('syncrow'), e.target.checked, syncSettingsTable)
+    })
+}
+
+/**
+ * The paired outside Minecraft or its direction changed: both tables show it.
+ */
+function onExternalChoiceChanged(){
+    renderSyncSettingsTable()
+    refreshPackTargets().catch(err => LoggerUtil.getLogger('Settings').warn('Could not update the pack table.', err))
 }
 
 /**
@@ -538,7 +939,7 @@ async function refreshTrashedPacks(){
                 btn.disabled = false
                 return
             }
-            await prepareSharedPacksList()
+            await prepareSharedPacksList(true)
         }
     }
 }
@@ -583,7 +984,8 @@ async function refreshLastSync(){
 }
 
 /**
- * Pairing with a Minecraft outside the launcher (Minecraft tab, under the synced modpacks).
+ * Pairing with a Minecraft outside the launcher: the source on the Sync tab, the direction in the
+ * Advanced panel.
  */
 
 const settingsSyncExternalSelected   = document.getElementById('settingsSyncExternalSelected')
@@ -636,6 +1038,7 @@ function refreshExternalDirection(){
     }
     const key = externalSyncChoice.direction.charAt(0).toUpperCase() + externalSyncChoice.direction.slice(1)
     settingsSyncExternalDirDesc.textContent = Lang.queryJS(`settings.settingsSync.externalDirection${key}`)
+    onExternalChoiceChanged()
 }
 
 /**
@@ -661,16 +1064,46 @@ async function prepareExternalSync(pending){
     }
     for(const inst of await ExternalMC.listMmcInstances()){
         const version = inst.minecraftVersion != null ? ` · ${inst.minecraftVersion}` : ''
-        sources.push({ path: inst.path, label: `${inst.name}${version}`, glyph: 'folder' })
+        sources.push({ path: inst.path, label: `${inst.name}${version}`, glyph: 'folder', icon: inst.icon })
     }
     if(externalSyncChoice.path && !sources.some(src => samePath(src.path, externalSyncChoice.path))){
         sources.push({ path: externalSyncChoice.path, label: path.basename(externalSyncChoice.path), glyph: 'folder' })
     }
 
     settingsSyncExternalOptions.innerHTML = ''
+    // A search field once the list gets long: players with many Prism / MultiMC instances.
+    const search = sources.length > 6 ? document.createElement('INPUT') : null
+    if(search != null){
+        search.type = 'search'
+        search.className = 'settingsSelectSearch'
+        search.placeholder = Lang.queryJS('settings.settingsSync.externalSearch')
+        search.spellcheck = false
+        // Clicks in the field must not reach the document handler that closes the list.
+        search.addEventListener('click', e => e.stopPropagation())
+        search.addEventListener('input', () => {
+            const q = search.value.trim().toLowerCase()
+            for(const row of settingsSyncExternalOptions.querySelectorAll(':scope > div')){
+                const text = `${row.textContent} ${row.getAttribute('value')}`.toLowerCase()
+                row.hidden = q !== '' && !text.includes(q)
+            }
+        })
+        search.addEventListener('keydown', e => {
+            if(e.key === 'Enter'){
+                const first = settingsSyncExternalOptions.querySelector(':scope > div:not([hidden])')
+                if(first != null){
+                    first.click()
+                }
+            } else if(e.key === 'Escape'){
+                closeSettingsSelect()
+            }
+        })
+        settingsSyncExternalOptions.appendChild(search)
+    }
     for(const src of sources){
         const d = document.createElement('DIV')
-        d.innerHTML = `${settingsIconTile(src.glyph)}<span>${escapeHtml(src.label)}</span>`
+        // Prism / MultiMC instances show the icon the player gave them there, if it is a file.
+        const iconSource = src.icon ? { url: require('url').pathToFileURL(src.icon).href } : {}
+        d.innerHTML = `${settingsIconTile(src.glyph, iconSource)}<span>${escapeHtml(src.label)}</span>`
         d.setAttribute('value', src.path)
         d.title = src.path
         const isSelected = src.path === '' ? !externalSyncChoice.path : samePath(src.path, externalSyncChoice.path)
@@ -686,9 +1119,19 @@ async function prepareExternalSync(pending){
             settingsSyncExternalSelected.innerHTML = d.innerHTML
             externalSyncChoice.path = src.path
             closeSettingsSelect()
+            if(search != null){
+                search.value = ''
+                search.dispatchEvent(new Event('input'))
+            }
             refreshExternalSyncInfo()
+            onExternalChoiceChanged()
         })
         settingsSyncExternalOptions.appendChild(d)
+    }
+    // Local files, so load them right away rather than as they scroll into view: the list is
+    // hidden until opened, and the selected box copies its row.
+    for(const tile of [...settingsSyncExternalSelected.querySelectorAll('.ws-icon[data-icon-url]'), ...settingsSyncExternalOptions.querySelectorAll('.ws-icon[data-icon-url]')]){
+        loadSettingsIcon(tile)
     }
 
     document.getElementById('settingsSyncExternalBrowse').onclick = async () => {
@@ -728,35 +1171,53 @@ function saveExternalSyncValues(){
 }
 
 /**
- * Save the per-server sync choices. The global switch is saved with the other cValue fields.
+ * Save the sync tables. The global switches are saved with the other cValue fields.
  */
 function saveSettingsSyncValues(){
     saveExternalSyncValues()
-    for(const el of settingsSyncServersContent.querySelectorAll('[syncserver]')){
-        if(!el.disabled){
-            ConfigManager.setSettingsSyncExcluded(el.getAttribute('syncserver'), !el.checked)
+    if(syncModel.ready){
+        ConfigManager.setSyncExcludedCategories(syncModel.off)
+        for(const row of syncModel.rows){
+            if(!row.locked){
+                ConfigManager.setSettingsSyncExcluded(row.id, !row.on)
+                ConfigManager.setSyncServerCategories(row.id, row.apart)
+            }
+        }
+        for(const [id, apart] of Object.entries(syncModel.externalApart)){
+            ConfigManager.setSyncServerCategories(id, apart)
         }
     }
-    ConfigManager.setSyncExcludedCategories(apartCategoriesOf(settingsSyncCategories))
-    for(const block of settingsSyncServersContent.querySelectorAll('[syncserverblock]')){
-        const cats = block.querySelector('.settingsSyncServerCats')
-        if(cats != null){
-            ConfigManager.setSyncServerCategories(block.getAttribute('syncserverblock'), apartCategoriesOf(cats))
-        }
-    }
-    for(const row of settingsSyncPacksContent.querySelectorAll('[syncpack]')){
-        const selected = row.querySelector('.settingsSyncPackMode[selected]')
-        if(selected != null){
-            ConfigManager.setPackMode(row.getAttribute('syncpack'), selected.getAttribute('mode'))
-        }
+    for(const [name, mode] of Object.entries(syncPacks.modes)){
+        ConfigManager.setPackMode(name, mode)
     }
 }
 
-const settingsSharePacks        = document.getElementById('settingsSharePacks')
+const settingsSharePacks         = document.getElementById('settingsSharePacks')
 const settingsSyncPacksContainer = document.getElementById('settingsSyncPacksContainer')
 const settingsSyncPacksContent   = document.getElementById('settingsSyncPacksContent')
+const syncPacksStory             = document.getElementById('syncPacksStory')
 
 const PACK_MODES = ['compatible', 'everywhere', 'off']
+
+/**
+ * The packs table: the packs and the places they can go as last listed, the modes picked in
+ * this settings session, and the square under the pointer as { pack, target }.
+ */
+let syncPacks = { ready: false, packs: [], targets: [], modes: {}, hover: null }
+
+/** How each square of the packs table looks, by status. */
+const PACK_SQUARES = {
+    origin:   { attr: 'origin', glyph: '★', legend: 'legendOrigin' },
+    linked:   { attr: 'shared', glyph: '', legend: 'legendShared' },
+    pending:  { attr: 'shared pending', glyph: '', legend: 'legendPending' },
+    excluded: { attr: 'excluded', glyph: '×', legend: 'legendExcluded' },
+    conflict: { attr: 'conflict', glyph: '!', legend: 'legendConflict' },
+    format:   { attr: 'nofit', glyph: '–', legend: 'legendFormat' },
+    modeOff:  { attr: '', glyph: '', legend: 'legendNone' },
+    intoOnly: { attr: '', glyph: '', legend: null },
+    invalid:  { attr: '', glyph: '', legend: null },
+    inactive: { attr: 'inactive', glyph: '', legend: 'legendInactive' }
+}
 
 function refreshSharedPacksListState(){
     if(settingsSharePacks.checked){
@@ -779,88 +1240,206 @@ function describePackFormats(pack){
     return Lang.queryJS('settings.settingsSync.packFormatRange', { min: pack.formats.min, max: pack.formats.max })
 }
 
-function describePackSharing(pack){
-    let text
-    if(pack.linked.length === 0){
-        text = Lang.queryJS('settings.settingsSync.packNotShared')
-    } else if(pack.linked.length === 1){
-        text = Lang.queryJS('settings.settingsSync.packSharedWithOne')
-    } else {
-        text = Lang.queryJS('settings.settingsSync.packSharedWith', { count: pack.linked.length })
+const packModeOf = pack => syncPacks.modes[pack.name] || pack.mode
+
+/** Whether a pack fits a place when shared in "compatible" mode, as packsync.isCompatible. */
+function packFits(pack, target){
+    if(pack.kind === 'shader'){
+        return target.hasShaderLoader === true
     }
-    const excluded = (pack.excluded || []).length
-    if(excluded > 0){
-        text += ' · ' + (excluded === 1 ? Lang.queryJS('settings.settingsSync.packExcludedOne') : Lang.queryJS('settings.settingsSync.packExcluded', { count: excluded }))
-    }
-    const conflicts = (pack.conflicts || []).length
-    if(conflicts > 0){
-        text += ' · ' + (conflicts === 1 ? Lang.queryJS('settings.settingsSync.packConflictsOne') : Lang.queryJS('settings.settingsSync.packConflicts', { count: conflicts }))
-    }
-    return text
+    return pack.formats != null && target.resourceFormat != null && target.resourceFormat >= pack.formats.min && target.resourceFormat <= pack.formats.max
 }
 
 /**
- * List every resource pack and shader pack the launcher knows about, with a mode control each.
+ * Where a pack stands in one place, after the next sync: with the modes picked in this session,
+ * a linked copy that no longer fits or whose sharing is off goes away then.
  */
-async function prepareSharedPacksList(){
-    const packs = await SettingsSync.listSharedPacks()
-    const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
-    if(packs.length === 0){
-        settingsSyncPacksContent.innerHTML = `<div id="settingsSyncPacksEmpty">${Lang.queryJS('settings.settingsSync.noPacks')}</div>`
-    } else {
-        let html = ''
-        for(const pack of packs){
-            const kind = Lang.queryJS(pack.kind === 'shader' ? 'settings.settingsSync.packKindShader' : 'settings.settingsSync.packKindResource')
-            const fromExternal = typeof pack.origin === 'string' && pack.origin.startsWith('external-')
-                ? Lang.queryJS('settings.settingsSync.packFromExternal')
-                : ''
-            const info = [kind, describePackFormats(pack), fromExternal, describePackSharing(pack)].filter(s => s).join(' · ')
-            const modes = PACK_MODES.map(mode => {
-                const label = Lang.queryJS(`settings.settingsSync.packMode${mode.charAt(0).toUpperCase()}${mode.slice(1)}`)
-                return `<button class="settingsSyncPackMode" mode="${mode}" ${pack.mode === mode ? 'selected' : ''}>${label}</button>`
-            }).join('')
-            const packFile = pack.file
-            html += `<div class="settingsSyncPack" syncpack="${esc(pack.name)}" syncpackdir="${esc(pack.dir)}" ${pack.valid ? '' : 'invalid'} ${(pack.conflicts || []).length > 0 ? 'conflict' : ''}>
-                <div class="ws-item">
-                    ${settingsIconTile(pack.kind, packFile != null ? { pack: packFile } : {})}
-                    <div class="settingsSyncPackDetails">
-                        <span class="settingsSyncPackName" title="${esc(pack.name)}">${esc(pack.name)}</span>
-                        <span class="settingsSyncPackInfo">${esc(info)}</span>
-                    </div>
-                </div>
-                <div class="settingsSyncPackActions">
-                    ${(pack.excluded || []).length > 0 ? `<button class="settingsSyncLink settingsSyncPackReshare">${Lang.queryJS('settings.settingsSync.packReshare')}</button>` : ''}
-                    <div class="settingsSyncPackModes">${modes}</div>
-                </div>
-            </div>`
-        }
-        settingsSyncPacksContent.innerHTML = html
-        loadSettingsIcons(settingsSyncPacksContent)
-        for(const btn of settingsSyncPacksContent.querySelectorAll('.settingsSyncPackReshare')){
-            btn.onclick = async () => {
-                const row = btn.closest('[syncpack]')
-                btn.disabled = true
-                try {
-                    await SettingsSync.resharePack(await DistroAPI.getDistribution(), row.getAttribute('syncpackdir'), row.getAttribute('syncpack'))
-                    await prepareSharedPacksList()
-                } catch(err) {
-                    LoggerUtil.getLogger('Settings').warn('Could not share the pack again.', err)
-                    btn.disabled = false
-                }
-            }
-        }
-        for(const btn of settingsSyncPacksContent.querySelectorAll('.settingsSyncPackMode')){
-            btn.onclick = () => {
-                for(const sibling of btn.parentElement.children){
-                    sibling.removeAttribute('selected')
-                }
-                btn.setAttribute('selected', '')
-            }
-        }
+function packStatus(pack, target){
+    if(pack.origin === target.id){
+        return 'origin'
     }
-    settingsSharePacks.onchange = refreshSharedPacksListState
+    if((pack.conflicts || []).includes(target.id)){
+        return 'conflict'
+    }
+    if((pack.excluded || []).includes(target.id)){
+        return 'excluded'
+    }
+    if(!pack.valid){
+        return 'invalid'
+    }
+    if(!target.takesPart || !settingsSharePacks.checked){
+        return 'inactive'
+    }
+    if(target.external && !target.writeTo){
+        return 'intoOnly'
+    }
+    const mode = packModeOf(pack)
+    if(mode === 'off'){
+        return 'modeOff'
+    }
+    if(mode === 'compatible' && !packFits(pack, target)){
+        return 'format'
+    }
+    return pack.linked.includes(target.id) ? 'linked' : 'pending'
+}
+
+function packTargetName(target){
+    return target.external ? externalRowName() : target.name
+}
+
+function packPlaceName(id){
+    const target = syncPacks.targets.find(t => t.id === id)
+    if(target != null){
+        return packTargetName(target)
+    }
+    return typeof id === 'string' && id.startsWith('external-') ? Lang.queryJS('settings.settingsSync.colExternal') : String(id)
+}
+
+/**
+ * List every resource pack and shader pack the launcher knows about against every place it can
+ * go.
+ *
+ * @param {boolean} [keepModes] Keep the modes picked in this settings session.
+ */
+async function prepareSharedPacksList(keepModes = false){
+    const modes = keepModes ? syncPacks.modes : {}
+    const packs = await SettingsSync.listSharedPacks()
+    let targets = []
+    try {
+        targets = await SettingsSync.packTargets(await DistroAPI.getDistribution(), externalSyncChoice)
+    } catch(err) {
+        LoggerUtil.getLogger('Settings').warn('Could not list the places packs go.', err)
+    }
+    syncPacks = { ready: true, packs, targets, modes, hover: null }
+    document.getElementById('syncPacksLegend').innerHTML = Object.values(PACK_SQUARES).filter(s => s.legend != null)
+        .filter((s, i, all) => all.findIndex(o => o.legend === s.legend) === i)
+        .map(s => `<span><i class="syncSq" ${s.attr}>${s.glyph}</i>${escapeHtml(Lang.queryJS(`settings.settingsSync.${s.legend}`))}</span>`).join('')
+    bindSyncPacksTable()
+    renderSyncPacksTable()
+    settingsSharePacks.onchange = () => {
+        refreshSharedPacksListState()
+        renderSyncPacksTable()
+    }
     refreshSharedPacksListState()
     await refreshTrashedPacks()
+}
+
+/** The paired outside Minecraft changed: its column follows. */
+async function refreshPackTargets(){
+    if(!syncPacks.ready){
+        return
+    }
+    syncPacks.targets = await SettingsSync.packTargets(await DistroAPI.getDistribution(), externalSyncChoice)
+    renderSyncPacksTable()
+}
+
+function renderSyncPacksTable(){
+    const { packs, targets } = syncPacks
+    if(packs.length === 0){
+        settingsSyncPacksContent.innerHTML = `<div id="settingsSyncPacksEmpty">${Lang.queryJS('settings.settingsSync.noPacks')}</div>`
+        markSyncPacksHover()
+        return
+    }
+    settingsSyncPacksContent.style.setProperty('--targets', targets.length)
+    const head = targets.map(t => `<div class="syncPackCol" synctarget="${escapeHtml(t.id)}">
+        ${t.external ? settingsIconTile('folder') : settingsIconTile('server', { url: t.icon })}
+        <span title="${escapeHtml(packTargetName(t))}">${escapeHtml(packTargetName(t))}</span>
+    </div>`).join('')
+    const rows = packs.map((pack, i) => {
+        const kind = Lang.queryJS(pack.kind === 'shader' ? 'settings.settingsSync.packKindShader' : 'settings.settingsSync.packKindResource')
+        const info = [kind, describePackFormats(pack)].filter(s => s).join(' · ')
+        const modes = PACK_MODES.map(mode => `<button class="settingsSyncPackMode" mode="${mode}" ${packModeOf(pack) === mode ? 'selected' : ''}>${Lang.queryJS(`settings.settingsSync.packMode${mode.charAt(0).toUpperCase()}${mode.slice(1)}`)}</button>`).join('')
+        const cells = targets.map(t => {
+            const st = packStatus(pack, t)
+            const sq = PACK_SQUARES[st]
+            const label = `${pack.name} · ${packTargetName(t)}`
+            const tag = st === 'excluded' ? 'button' : 'i'
+            return `<div class="syncCell" synctarget="${escapeHtml(t.id)}"><${tag} class="syncSq" ${sq.attr} aria-label="${escapeHtml(label)}">${sq.glyph}</${tag}></div>`
+        }).join('')
+        return `<div class="syncRow" syncpack="${i}">
+            <div class="syncRowLabel">${settingsIconTile(pack.kind, pack.file != null ? { pack: pack.file } : {})}
+                <div class="syncRowText"><span class="syncRowName" title="${escapeHtml(pack.name)}">${escapeHtml(pack.name)}</span><span class="syncRowSub">${escapeHtml(info)}</span>
+                <div class="settingsSyncPackModes syncPackModes">${modes}</div></div>
+            </div>
+            ${cells}
+        </div>`
+    }).join('')
+    settingsSyncPacksContent.innerHTML = `<div class="syncRow syncHead"><div class="syncRowLabel syncCorner">${escapeHtml(Lang.queryJS('settings.settingsSync.colPack'))}</div>${head}</div>${rows}`
+    loadSettingsIcons(settingsSyncPacksContent)
+    markSyncPacksHover()
+}
+
+function markSyncPacksHover(){
+    for(const el of settingsSyncPacksContent.querySelectorAll('[hot]')){
+        el.removeAttribute('hot')
+    }
+    const h = syncPacks.hover
+    const pack = h != null ? syncPacks.packs[h.pack] : null
+    const target = h != null ? syncPacks.targets.find(t => t.id === h.target) : null
+    if(pack == null || target == null){
+        setSyncStory(syncPacksStory, Lang.queryJS('settings.settingsSync.packStoryIdleTitle'), Lang.queryJS('settings.settingsSync.packStoryIdleBody'), false)
+        return
+    }
+    const row = settingsSyncPacksContent.querySelector(`[syncpack="${h.pack}"]`)
+    if(row != null){
+        row.setAttribute('hot', '')
+    }
+    for(const el of settingsSyncPacksContent.querySelectorAll(`[synctarget="${CSS.escape(target.id)}"]`)){
+        el.setAttribute('hot', '')
+    }
+    const st = packStatus(pack, target)
+    const vars = { pack: pack.name, name: packTargetName(target), origin: packPlaceName(pack.origin), version: target.minecraftVersion || '?' }
+    const key = st === 'format' && pack.kind === 'shader' ? 'NoLoader' : st.charAt(0).toUpperCase() + st.slice(1)
+    setSyncStory(syncPacksStory, Lang.queryJS(`settings.settingsSync.packIs${key}`, vars), Lang.queryJS(`settings.settingsSync.packIs${key}Body`, vars), true)
+}
+
+function bindSyncPacksTable(){
+    if(settingsSyncPacksContent.hasAttribute('bound')){
+        return
+    }
+    settingsSyncPacksContent.setAttribute('bound', '')
+    const at = target => {
+        const row = target.closest('[syncpack]')
+        const cell = target.closest('.syncCell[synctarget]')
+        return row != null && cell != null ? { pack: Number(row.getAttribute('syncpack')), target: cell.getAttribute('synctarget') } : null
+    }
+    const hover = target => {
+        const a = at(target)
+        const same = a != null && syncPacks.hover != null && syncPacks.hover.pack === a.pack && syncPacks.hover.target === a.target
+        if(!same){
+            syncPacks.hover = a
+            markSyncPacksHover()
+        }
+    }
+    settingsSyncPacksContent.addEventListener('pointerover', e => hover(e.target))
+    settingsSyncPacksContent.addEventListener('focusin', e => hover(e.target))
+    settingsSyncPacksContent.addEventListener('pointerleave', () => {
+        syncPacks.hover = null
+        markSyncPacksHover()
+    })
+    settingsSyncPacksContent.addEventListener('click', async e => {
+        const modeBtn = e.target.closest('[mode]')
+        if(modeBtn != null){
+            const pack = syncPacks.packs[Number(modeBtn.closest('[syncpack]').getAttribute('syncpack'))]
+            syncPacks.modes[pack.name] = modeBtn.getAttribute('mode')
+            renderSyncPacksTable()
+            return
+        }
+        const sq = e.target.closest('button.syncSq[excluded]')
+        const a = sq != null ? at(sq) : null
+        if(a == null){
+            return
+        }
+        const pack = syncPacks.packs[a.pack]
+        sq.disabled = true
+        try {
+            await SettingsSync.resharePack(await DistroAPI.getDistribution(), pack.dir, pack.name)
+            await prepareSharedPacksList(true)
+        } catch(err) {
+            LoggerUtil.getLogger('Settings').warn('Could not share the pack again.', err)
+            sq.disabled = false
+        }
+    })
 }
 
 let selectedSettingsTab = 'settingsTabAccount'
@@ -910,6 +1489,7 @@ function settingsNavItemListener(ele, fade = true){
         }
     }
     ele.setAttribute('selected', '')
+    closeSyncDrawer()
     let prevTab = selectedSettingsTab
     selectedSettingsTab = ele.getAttribute('rSc')
 
@@ -953,6 +1533,7 @@ function settingsSaveDisabled(v){
 }
 
 function fullSettingsSave() {
+    closeSyncDrawer()
     saveSettingsValues()
     saveSettingsSyncValues()
     saveModConfiguration()
@@ -964,7 +1545,9 @@ function fullSettingsSave() {
 /* Closes the settings view and saves all data. */
 settingsNavDone.onclick = () => {
     fullSettingsSave()
-    switchView(getCurrentView(), VIEWS.landing)
+    unwatchModsTabFolders()
+    // The restart prompt waits for the Play view, so the view change cannot reset the overlay.
+    switchView(getCurrentView(), VIEWS.landing, 500, 500, () => {}, promptNativeFrameRestart)
 }
 
 /**
@@ -1343,6 +1926,8 @@ function prepareAccountsTab() {
 
 /** Leave settings for a page of the website in the Challenges tab. */
 function openIonPage(path){
+    // The workspace saves on close and lands on the tab directly, not on the one settings came from.
+    if(typeof Workspace !== 'undefined') return Workspace.close('challenges', path)
     fullSettingsSave()
     switchView(getCurrentView(), VIEWS.landing, 500, 500, () => showTab('challenges', path))
 }
@@ -1603,7 +2188,12 @@ function _saveModConfiguration(modConf){
 // Drop-in mod elements.
 
 let CACHE_SETTINGS_MODS_DIR
+let CACHE_SETTINGS_MC_VERSION
 let CACHE_DROPIN_MODS
+// What the list shows, so a folder event that changes nothing doesn't re-render.
+let CACHE_DROPIN_MODS_KEY = null
+
+const dropinModsKey = mods => `${CACHE_SETTINGS_MODS_DIR}\n${mods.map(m => m.fullName).join('\n')}`
 
 /**
  * Resolve any located drop-in mods for this server and
@@ -1612,7 +2202,13 @@ let CACHE_DROPIN_MODS
 async function resolveDropinModsForUI(){
     const serv = (await DistroAPI.getDistribution()).getServerById(ConfigManager.getSelectedServer())
     CACHE_SETTINGS_MODS_DIR = path.join(ConfigManager.getInstanceDirectory(), serv.rawServer.id, 'mods')
-    CACHE_DROPIN_MODS = DropinModUtil.scanForDropinMods(CACHE_SETTINGS_MODS_DIR, serv.rawServer.minecraftVersion)
+    CACHE_SETTINGS_MC_VERSION = serv.rawServer.minecraftVersion
+    renderDropinMods(DropinModUtil.scanForDropinMods(CACHE_SETTINGS_MODS_DIR, CACHE_SETTINGS_MC_VERSION))
+}
+
+function renderDropinMods(mods){
+    CACHE_DROPIN_MODS = mods
+    CACHE_DROPIN_MODS_KEY = dropinModsKey(mods)
 
     let dropinMods = ''
 
@@ -1710,7 +2306,7 @@ function saveDropinModConfiguration(){
     }
 }
 
-// Refresh the drop-in mods when F5 is pressed.
+// F5 still re-reads the Mods tab by hand; the folders are also watched live (watchModsTabFolders).
 // Only active on the mods tab.
 document.addEventListener('keydown', async (e) => {
     if(getCurrentView() === VIEWS.settings && selectedSettingsTab === 'settingsTabMods'){
@@ -1734,6 +2330,9 @@ async function reloadDropinMods(){
 let CACHE_SETTINGS_INSTANCE_DIR
 let CACHE_SHADERPACKS
 let CACHE_SELECTED_SHADERPACK
+let CACHE_SHADERPACKS_KEY = null
+
+const shaderpacksKey = packs => `${CACHE_SETTINGS_INSTANCE_DIR}\n${packs.map(p => p.fullName).join('\n')}`
 
 /**
  * Load shaderpack information.
@@ -1743,6 +2342,7 @@ async function resolveShaderpacksForUI(){
     CACHE_SETTINGS_INSTANCE_DIR = path.join(ConfigManager.getInstanceDirectory(), serv.rawServer.id)
     CACHE_SHADERPACKS = DropinModUtil.scanForShaderpacks(CACHE_SETTINGS_INSTANCE_DIR)
     CACHE_SELECTED_SHADERPACK = DropinModUtil.getEnabledShaderpack(CACHE_SETTINGS_INSTANCE_DIR)
+    CACHE_SHADERPACKS_KEY = shaderpacksKey(CACHE_SHADERPACKS)
 
     setShadersOptions(CACHE_SHADERPACKS, CACHE_SELECTED_SHADERPACK)
 }
@@ -1796,6 +2396,71 @@ function bindShaderpackButton() {
     }
     // Files dropped anywhere on the window are added by droptarget.js.
 }
+
+// Live folders: while settings is open, the Mods tab follows mods/ and shaderpacks/ on disk, so
+// files added, removed or renamed outside the launcher show up without F5 or a reopen.
+
+let modsTabWatch = null
+
+function watchModsTabFolders(){
+    const key = `${CACHE_SETTINGS_INSTANCE_DIR}\u0000${CACHE_SETTINGS_MC_VERSION}`
+    if(modsTabWatch?.key === key) return
+    modsTabWatch?.stop()
+    modsTabWatch = { key, stop: ContentWatch.subscribe(CACHE_SETTINGS_INSTANCE_DIR, CACHE_SETTINGS_MC_VERSION, onModsTabFoldersChanged) }
+}
+
+function unwatchModsTabFolders(){
+    modsTabWatch?.stop()
+    modsTabWatch = null
+}
+
+async function onModsTabFoldersChanged(kinds){
+    if(getCurrentView() !== VIEWS.settings){
+        unwatchModsTabFolders()
+        return
+    }
+    if(kinds.has('mod')) refreshDropinModsLive()
+    if(kinds.has('shader')) refreshShaderpacksLive()
+}
+
+/** Re-list drop-in mods if the folder changed, keeping toggles not saved yet. */
+function refreshDropinModsLive(){
+    if(CACHE_SETTINGS_MODS_DIR == null) return
+    const mods = DropinModUtil.scanForDropinMods(CACHE_SETTINGS_MODS_DIR, CACHE_SETTINGS_MC_VERSION)
+    if(dropinModsKey(mods) === CACHE_DROPIN_MODS_KEY) return
+    const unsaved = new Map()
+    for(const m of CACHE_DROPIN_MODS ?? []){
+        const el = document.getElementById(m.fullName)
+        const on = el?.hasAttribute('enabled')
+        if(el != null && on === m.disabled) unsaved.set(m.fullName, on)
+    }
+    renderDropinMods(mods)
+    for(const [fullName, enabled] of unsaved){
+        const el = document.getElementById(fullName)
+        if(el == null) continue
+        el.toggleAttribute('enabled', enabled)
+        const box = el.querySelector('input[formod]')
+        if(box) box.checked = enabled
+    }
+    bindDropinModsRemoveButton()
+    bindModsToggleSwitch()
+}
+
+/** Re-list shader packs if the folder changed, keeping a choice not saved yet. */
+function refreshShaderpacksLive(){
+    if(CACHE_SETTINGS_INSTANCE_DIR == null) return
+    const packs = DropinModUtil.scanForShaderpacks(CACHE_SETTINGS_INSTANCE_DIR)
+    if(shaderpacksKey(packs) === CACHE_SHADERPACKS_KEY) return
+    const chosen = document.querySelector('#settingsShadersOptions [selected]')?.getAttribute('value')
+    const has = name => packs.some(p => p.fullName === name)
+    CACHE_SHADERPACKS = packs
+    CACHE_SHADERPACKS_KEY = shaderpacksKey(packs)
+    CACHE_SELECTED_SHADERPACK = has(chosen) ? chosen : has(CACHE_SELECTED_SHADERPACK) ? CACHE_SELECTED_SHADERPACK : 'OFF'
+    setShadersOptions(packs, CACHE_SELECTED_SHADERPACK)
+}
+
+// Back in the window: catch anything the OS didn't report (network drives can miss events).
+window.addEventListener('focus', () => ContentWatch.poke())
 
 // Server status bar functions.
 
@@ -1869,6 +2534,7 @@ async function prepareModsTab(first){
     bindDropinModFileSystemButton()
     bindShaderpackButton()
     bindModsToggleSwitch()
+    watchModsTabFolders()
     await loadSelectedServerOnModsTab()
 }
 
@@ -1913,11 +2579,11 @@ settingsMinRAMRange.onchange = (e) => {
         const sliderMeta = calculateRangeSliderMeta(settingsMaxRAMRange)
         updateRangedSlider(settingsMaxRAMRange, sMinV,
             ((sMinV-sliderMeta.min)/sliderMeta.step)*sliderMeta.inc)
-        settingsMaxRAMLabel.innerHTML = sMinV.toFixed(1) + 'G'
+        settingsMaxRAMLabel.textContent = formatRam(sMinV)
     }
 
     // Update label
-    settingsMinRAMLabel.innerHTML = sMinV.toFixed(1) + 'G'
+    settingsMinRAMLabel.textContent = formatRam(sMinV)
 }
 
 // Bind on change event for max memory container.
@@ -1945,10 +2611,55 @@ settingsMaxRAMRange.onchange = (e) => {
         const sliderMeta = calculateRangeSliderMeta(settingsMaxRAMRange)
         updateRangedSlider(settingsMinRAMRange, sMaxV,
             ((sMaxV-sliderMeta.min)/sliderMeta.step)*sliderMeta.inc)
-        settingsMinRAMLabel.innerHTML = sMaxV.toFixed(1) + 'G'
+        settingsMinRAMLabel.textContent = formatRam(sMaxV)
     }
-    settingsMaxRAMLabel.innerHTML = sMaxV.toFixed(1) + 'G'
+    settingsMaxRAMLabel.textContent = formatRam(sMaxV)
 }
+
+/**
+ * The RAM labels take a typed amount too, for whoever knows the number they want: Enter or leaving
+ * the field sets it, Escape puts the old one back, the arrow keys move one slider step. Bounded
+ * below by the slider (the release's own minimum) and above by the machine's memory rather than
+ * the slider's end, which stays a recommendation; the bar's colour still warns.
+ */
+function bindRamLabel(label, range){
+    label.contentEditable = 'plaintext-only'
+    label.spellcheck = false
+    label.setAttribute('role', 'textbox')
+    label.setAttribute('aria-label', label === settingsMaxRAMLabel ? Lang.queryJS('settings.java.maxRamEdit') : Lang.queryJS('settings.java.minRamEdit'))
+    label.title = Lang.queryJS('settings.java.ramEditHint')
+    const shown = () => formatRam(Number(range.getAttribute('value')))
+    const apply = (gb) => {
+        const meta = calculateRangeSliderMeta(range)
+        const top = Math.max(meta.max, Math.floor(os.totalmem() / 1073741824))
+        const v = Math.min(Math.max(gb, meta.min), top)
+        updateRangedSlider(range, v, ((v - meta.min) / meta.step) * meta.inc)
+        label.textContent = shown()
+    }
+    label.addEventListener('focus', () => {
+        label.textContent = shown().slice(0, -1)
+        getSelection().selectAllChildren(label)
+    })
+    label.addEventListener('keydown', e => {
+        e.stopPropagation()
+        if(e.key === 'Enter'){ e.preventDefault(); label.blur() }
+        else if(e.key === 'Escape'){ e.preventDefault(); label.textContent = shown(); label.blur() }
+        else if(e.key === 'ArrowUp' || e.key === 'ArrowDown'){
+            e.preventDefault()
+            const step = Number(range.getAttribute('step')) || 0.5
+            apply(Number(range.getAttribute('value')) + (e.key === 'ArrowUp' ? step : -step))
+            label.textContent = shown().slice(0, -1)
+            getSelection().selectAllChildren(label)
+        }
+    })
+    label.addEventListener('blur', () => {
+        const gb = parseRam(label.textContent)
+        if(gb == null) label.textContent = shown()
+        else apply(gb)
+    })
+}
+bindRamLabel(settingsMaxRAMLabel, settingsMaxRAMRange)
+bindRamLabel(settingsMinRAMLabel, settingsMinRAMRange)
 
 /**
  * Calculate common values for a ranged slider.

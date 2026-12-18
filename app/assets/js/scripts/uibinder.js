@@ -22,6 +22,7 @@ const VIEWS = {
     settings: '#settingsContainer',
     welcome: '#welcomeContainer',
     ionAccount: '#ionAccountContainer',
+    otherMinecraft: '#otherMinecraftContainer',
     waiting: '#waitingContainer'
 }
 
@@ -85,6 +86,34 @@ function syncFrameControls(){
     document.getElementById('frameBar')?.classList.toggle('is-bare', currentView !== VIEWS.landing && currentView !== VIEWS.settings)
 }
 
+/**
+ * Fade the startup loader out with a CSS opacity transition instead of jQuery's fadeOut.
+ * jQuery steps the opacity from JS every frame, and this fade runs in the busiest tick of
+ * startup (the first view's layout, its own fadeIn, account validation), so it dropped
+ * frames. A CSS opacity transition runs on the compositor and stays smooth while the
+ * main thread is busy.
+ *
+ * @param {number} ms Fade duration.
+ * @param {Function} [done] Called once the loader is hidden.
+ */
+function fadeOutLoader(ms, done){
+    const el = document.getElementById('loadingContainer')
+    let finished = false
+    const finish = () => {
+        if(finished) return
+        finished = true
+        el.style.display = 'none'
+        if(done) done()
+    }
+    el.style.pointerEvents = 'none'
+    el.style.transition = `opacity ${ms}ms ease`
+    el.addEventListener('transitionend', finish, { once: true })
+    // Reduced motion or a hidden window can skip the transition entirely.
+    setTimeout(finish, ms + 150)
+    // Start from a committed frame so the change from 1 to 0 actually transitions.
+    requestAnimationFrame(() => { el.style.opacity = '0' })
+}
+
 async function showMainUI(data){
     // Get the selected release ready while the player looks around (landing.js). Both startup
     // paths (index before or after the page) end here, once every script has loaded.
@@ -130,7 +159,7 @@ async function showMainUI(data){
             }
         }
 
-        $('#loadingContainer').fadeOut(300, () => {
+        fadeOutLoader(300, () => {
             $('#loadSpinnerImage').removeClass('rotating')
         })
 
@@ -139,7 +168,7 @@ async function showMainUI(data){
 
 function showFatalStartupError(){
     setTimeout(() => {
-        $('#loadingContainer').fadeOut(250, () => {
+        fadeOutLoader(250, () => {
             document.getElementById('overlayContainer').style.background = 'none'
             setOverlayContent({
                 tone: 'danger',

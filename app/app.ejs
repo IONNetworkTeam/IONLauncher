@@ -1,4 +1,4 @@
-<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml"<%- typeof reduceMotion !== 'undefined' && reduceMotion ? ' class="ion-no-motion"' : '' %>>
 <head>
     <meta charset="utf-8" http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-In6B8teKZQll5heMl9bS7CESTbGvuAt3VVV86BUQBDk='"/>
     <title><%= lang('app.title') %></title>
@@ -13,6 +13,7 @@
     <link type="text/css" rel="stylesheet" href="./assets/css/onboarding.css">
     <link type="text/css" rel="stylesheet" href="./assets/css/dialog.css">
     <link type="text/css" rel="stylesheet" href="./assets/css/contentbrowser.css">
+    <link type="text/css" rel="stylesheet" href="./assets/css/motion.css">
     <link type="text/css" rel="stylesheet" href="./assets/css/droptarget.css">
     <style>
         body {
@@ -45,12 +46,15 @@
         <%- include('waiting') %>
         <%- include('loginOptions') %>
         <%- include('ionaccount') %>
+        <%- include('otherminecraft') %>
         <%- include('settings') %>
         <%- include('landing') %>
     </div>
     <%- include('overlay') %>
     <%# Friends (friends.js): the strip beside the Play view, its cards and the invite toast. Loaded after the views' own scripts. %>
     <script src="./assets/js/scripts/friends.js"></script>
+    <%# Development feedback: click an element, comment on it (does nothing unless ION_DEV_FEEDBACK is set). %>
+    <script src="./assets/js/scripts/devfeedback.js"></script>
     <%# Drop mods, resource packs and shader packs anywhere to add them to the selected release (droptarget.js). %>
     <script src="./assets/js/scripts/droptarget.js"></script>
     <%# The ION addon for LabyMod: the one-time offer and its row in Settings → Launcher. %>

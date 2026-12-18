@@ -172,19 +172,22 @@ async function fetchWeb(pathname, init = {}){
  * A JSON request to one of the launcher's endpoints, through the auth gate.
  *
  * @param {string} pathname A path under /api/launcher/.
- * @param {{method?: string, body?: any, bearer?: string}} [init] The body is sent as JSON; the
- *        bearer is a token the site issued (the friends session), added as `Authorization: Bearer`.
+ * @param {{method?: string, body?: any, bearer?: string, session?: string}} [init] The body is sent as JSON; the
+ *        bearer is a token the site issued (the friends session), added as `Authorization: Bearer`;
+ *        `session` is the website sign-in (the `ion_session` JWT), sent as `X-ION-Session` so the
+ *        beta gate's basic login can still use `Authorization`.
  * @returns {Promise<{ok: boolean, status: number, data?: any, error?: string, code?: string, retryAfter?: number, gate?: boolean}>}
  *          `data` is the parsed answer (null for a 204); refusals carry the site's `error` and `code`;
  *          `gate` marks a 401 from the site's basic-auth gate rather than from the route.
  */
-async function fetchJson(pathname, { method = 'GET', body, bearer } = {}){
+async function fetchJson(pathname, { method = 'GET', body, bearer, session } = {}){
     if(typeof pathname !== 'string' || !pathname.startsWith('/api/launcher/')){
         throw new Error('Only the launcher endpoints may be requested.')
     }
     const headers = { accept: 'application/json' }
     if(body !== undefined) headers['content-type'] = 'application/json'
     if(bearer) headers.authorization = `Bearer ${bearer}`
+    if(session) headers['x-ion-session'] = session
     const res = await fetchWeb(pathname, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
     let data = null
     if(res.status !== 204){

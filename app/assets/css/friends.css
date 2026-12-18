@@ -132,6 +132,7 @@
 :where(.fw) button{font:inherit;color:inherit}
 .fw-bar{position:relative;height:36px;flex-shrink:0;display:flex;align-items:center;padding-left:12px;background:color-mix(in oklab,#6E8CF0 9%,#0a0b0f);-webkit-app-region:drag}
 .fw-bar button{-webkit-app-region:no-drag}
+.fw-bar.is-native{-webkit-app-region:no-drag;padding-right:8px}
 .fw-bar .horizon{background:linear-gradient(90deg,#6E8CF022,#6E8CF0aa 18%,#6E8CF055 55%,#6E8CF011)}
 .fw-bar img{width:16px;height:16px}
 .fw-title{margin-left:9px;font-size:12.5px;font-weight:600}

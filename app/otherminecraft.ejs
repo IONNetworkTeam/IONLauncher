@@ -1,0 +1,44 @@
+<%#
+    The onboarding step after the ION account (otherminecraft.js): pair settings sync with the
+    Minecraft the player already has. Only the installs found on this computer are listed; the step
+    is skipped when there are none.
+%>
+<div id="otherMinecraftContainer" class="ob-view" style="display: none;">
+    <div class="ob-body">
+        <div id="otherMinecraftBridge" class="om-bridge" data-direction="import" aria-hidden="true">
+            <span id="otherMinecraftBridgeSource" class="om-node"></span>
+            <span class="om-wire"><span class="om-flow om-flow-in"></span><span class="om-flow om-flow-out"></span></span>
+            <span class="om-node om-node-ion"><img src="assets/images/ion/star.svg" alt=""></span>
+        </div>
+        <h1 class="ob-title"><%- lang('otherMinecraft.title') %></h1>
+        <p class="ob-lede" id="otherMinecraftLede"></p>
+
+        <div class="om-sources-wrap">
+            <div id="otherMinecraftSources" class="om-sources" role="radiogroup" aria-label="<%- lang('otherMinecraft.sourcesLabel') %>"></div>
+            <button type="button" id="otherMinecraftMore" class="om-more" hidden></button>
+        </div>
+
+        <div class="om-direction">
+            <div class="om-direction-head"><%- lang('otherMinecraft.directionTitle') %></div>
+            <div id="otherMinecraftDirections" class="om-seg" role="radiogroup" aria-label="<%- lang('otherMinecraft.directionTitle') %>">
+                <span class="om-seg-thumb" aria-hidden="true"></span>
+                <button type="button" role="radio" data-direction="import"><%- lang('otherMinecraft.directionImport') %></button>
+                <button type="button" role="radio" data-direction="both"><%- lang('otherMinecraft.directionBoth') %></button>
+                <button type="button" role="radio" data-direction="export"><%- lang('otherMinecraft.directionExport') %></button>
+            </div>
+            <p id="otherMinecraftDirectionText" class="om-direction-text"></p>
+        </div>
+
+        <button type="button" id="otherMinecraftSubmit" class="ob-primary ob-primary-wide">
+            <span><%- lang('otherMinecraft.submit') %></span>
+            <svg class="ob-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+        <div class="om-actions">
+            <button type="button" id="otherMinecraftBrowse" class="ob-skip"><%- lang('otherMinecraft.browse') %></button>
+            <span class="om-actions-dot" aria-hidden="true"></span>
+            <button type="button" id="otherMinecraftSkip" class="ob-skip"><%- lang('otherMinecraft.skip') %></button>
+        </div>
+        <p class="om-later"><%- lang('otherMinecraft.later') %></p>
+    </div>
+    <script src="./assets/js/scripts/otherminecraft.js"></script>
+</div>

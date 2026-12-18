@@ -12,6 +12,9 @@ const mc = require('../app/assets/js/mcoptions')
 const OPTIONS_1_21 = 'version:3955\nfov:0.0\nlang:"en_us"\ngraphicsMode:1\nkey_key.forward:key.keyboard.w\nresourcePacks:["vanilla"]\nlastServer:\n'
 const OPTIONS_1_8 = 'fov:0.0\nlang:en_US\nfancyGraphics:true\nkey_key.forward:17\n'
 
+/** A bundled copy of one of Prism Launcher's built-in instance icons. */
+const BUILTIN = file => path.join(__dirname, '..', 'app', 'assets', 'images', 'instances', file)
+
 const PACK = { id: 'modern-pack', minecraftVersion: '1.21.1' }
 const LEGACY = { id: 'legacy-pack', minecraftVersion: '1.8.9' }
 
@@ -216,12 +219,101 @@ test('lists Prism instances, including a custom instance folder', { skip: proces
     delete process.env.XDG_DATA_HOME
     try {
         const found = await ExternalMC.listMmcInstances(home)
-        assert.deepEqual(found, [{ name: 'Vanilla+', path: inst, minecraftVersion: '1.20.1', launcher: 'Prism Launcher' }])
+        assert.deepEqual(found, [{ name: 'Vanilla+', path: inst, minecraftVersion: '1.20.1', launcher: 'Prism Launcher', icon: BUILTIN('grass.svg') }])
     } finally {
         if(saved != null){
             process.env.XDG_DATA_HOME = saved
         }
     }
+})
+
+test('finds the icon a player gave a Prism instance, else the built-in one Prism shows', { skip: process.platform === 'win32' || process.platform === 'darwin' }, async () => {
+    const home = path.join(root, 'home')
+    const data = path.join(home, '.local', 'share', 'PrismLauncher')
+    await fs.outputFile(path.join(data, 'prismlauncher.cfg'), 'IconsDir=my-icons\n')
+    const custom = path.join(data, 'instances', 'custom')
+    await fs.outputFile(path.join(custom, 'instance.cfg'), 'name=Custom\niconKey=ion_logo\n')
+    await fs.outputFile(path.join(data, 'my-icons', 'ion_logo.png'), 'png')
+    const builtin = path.join(data, 'instances', 'builtin')
+    await fs.outputFile(path.join(builtin, 'instance.cfg'), 'name=Builtin\niconKey=flame\n')
+    const escaping = path.join(data, 'instances', 'escaping')
+    await fs.outputFile(path.join(escaping, 'instance.cfg'), 'name=Escaping\niconKey=../prismlauncher\n')
+
+    const saved = process.env.XDG_DATA_HOME
+    delete process.env.XDG_DATA_HOME
+    try {
+        const found = await ExternalMC.listMmcInstances(home)
+        assert.deepEqual(found.map(i => [i.name, i.icon]), [
+            ['Builtin', BUILTIN('flame.svg')],
+            ['Custom', path.join(data, 'my-icons', 'ion_logo.png')],
+            ['Escaping', BUILTIN('grass.svg')]
+        ])
+        const picked = await ExternalMC.resolveFolder(path.join(custom, '.minecraft'), home)
+        assert.equal(picked.icon, path.join(data, 'my-icons', 'ion_logo.png'), 'a picked game folder finds its instance\'s icon')
+    } finally {
+        if(saved != null){
+            process.env.XDG_DATA_HOME = saved
+        }
+    }
+
+    // A portable install somewhere else keeps its icons beside its instances folder.
+    const portable = path.join(root, 'portable')
+    await fs.outputFile(path.join(portable, 'prismlauncher.cfg'), '')
+    await fs.outputFile(path.join(portable, 'instances', 'p', 'instance.cfg'), 'iconKey=mine\n')
+    await fs.outputFile(path.join(portable, 'icons', 'mine.svg'), '<svg/>')
+    assert.equal((await ExternalMC.resolveFolder(path.join(portable, 'instances', 'p'), home)).icon, path.join(portable, 'icons', 'mine.svg'))
+
+    // MultiMC's own default icon is not bundled; its built-in names that are still show.
+    const multimc = path.join(root, 'multimc')
+    await fs.outputFile(path.join(multimc, 'multimc.cfg'), '')
+    await fs.outputFile(path.join(multimc, 'instances', 'd', 'instance.cfg'), 'iconKey=default\n')
+    await fs.outputFile(path.join(multimc, 'instances', 't', 'instance.cfg'), 'iconKey=tnt\n')
+    assert.equal((await ExternalMC.resolveFolder(path.join(multimc, 'instances', 'd'), home)).icon, null)
+    assert.equal((await ExternalMC.resolveFolder(path.join(multimc, 'instances', 't'), home)).icon, BUILTIN('tnt.svg'))
+})
+
+test('bundles every built-in icon it knows', async () => {
+    for(const file of Object.values(ExternalMC.BUILTIN_ICONS)){
+        assert.ok(await fs.pathExists(BUILTIN(file)), file)
+    }
+})
+
+test('finds only played installs, most recent first, with their packs', { skip: process.platform === 'win32' || process.platform === 'darwin' }, async () => {
+    const home = path.join(root, 'home')
+    const vanilla = path.join(home, '.minecraft')
+    await fs.outputFile(path.join(vanilla, 'options.txt'), OPTIONS_1_21)
+    await fs.outputFile(path.join(vanilla, 'resourcepacks', 'Faithful.zip'), '')
+    await fs.ensureDir(path.join(vanilla, 'resourcepacks', 'Unpacked'))
+    await fs.outputFile(path.join(vanilla, 'shaderpacks', 'BSL.zip'), '')
+    await fs.outputFile(path.join(vanilla, 'shaderpacks', 'BSL.zip.txt'), '')
+    await fs.utimes(path.join(vanilla, 'options.txt'), new Date(1000), new Date(1000))
+
+    const data = path.join(home, '.local', 'share', 'PrismLauncher')
+    const played = path.join(data, 'instances', 'played')
+    await fs.outputFile(path.join(played, 'instance.cfg'), 'name=Played\n')
+    await fs.outputJson(path.join(played, 'mmc-pack.json'), { components: [{ uid: 'net.minecraft', version: '1.20.1' }] })
+    await fs.outputFile(path.join(played, '.minecraft', 'options.txt'), OPTIONS_1_21)
+    const fresh = path.join(data, 'instances', 'fresh')
+    await fs.outputFile(path.join(fresh, 'instance.cfg'), 'name=Never started\n')
+
+    const saved = process.env.XDG_DATA_HOME
+    delete process.env.XDG_DATA_HOME
+    try {
+        const found = await ExternalMC.findSources(home)
+        assert.deepEqual(found.map(s => [s.kind, s.name, s.minecraftVersion, s.resourcePacks, s.shaderPacks]), [
+            ['mmc', 'Played', '1.20.1', 0, 0],
+            ['vanilla', '.minecraft', '1.21.1', 2, 1]
+        ])
+        assert.equal(found[0].gameDir, path.join(played, '.minecraft'))
+    } finally {
+        if(saved != null){
+            process.env.XDG_DATA_HOME = saved
+        }
+    }
+
+    const picked = await ExternalMC.describeFolder(path.join(root, 'dot-minecraft'))
+    assert.equal(picked.kind, 'vanilla')
+    assert.equal(picked.resourcePacks, 0, 'a folder never played is still described')
 })
 
 test('turns the saved choice into a participant, import by default', async () => {

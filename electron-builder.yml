@@ -8,7 +8,7 @@ asar: true
 compression: 'maximum'
 
 files:
-  - '!{dist,.gitignore,.vscode,docs,dev-app-update.yml,.nvmrc,eslint.config.mjs}'
+  - '!{dist,.gitignore,.vscode,docs,dev-app-update.yml,.nvmrc,eslint.config.mjs,scripts,.devfeedback}'
 
 extraResources:
   - 'libraries'
@@ -48,6 +48,13 @@ linux:
   synopsis: 'Modded Minecraft Launcher'
   description: 'Custom launcher which allows users to join modded servers. All mods, configurations, and updates are handled automatically.'
   category: 'Game'
+  # The embedded entry's file name and StartupWMClass come from desktopName in package.json
+  # (de.ion_network.Launcher), the app id of the windows; desktopentry.js installs the same entry.
+  desktop:
+    entry:
+      Name: 'ION Launcher'
+      Comment: 'Play the ION Network modpacks'
+      Keywords: 'minecraft;modpack;launcher;'
 
 
 directories:

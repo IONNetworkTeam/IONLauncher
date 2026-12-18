@@ -4,12 +4,16 @@
  * leaving unfolds them. uibinder.js's switchView hands every transition into or out of
  * VIEWS.settings to Workspace.transition, so the login flows that return to settings keep working.
  */
-/* global $, VIEWS, Slices, TitleBar, prepareSettings, settingsNavItemListener, switchView, getCurrentView, ConfigManager */
+/* global $, VIEWS, Slices, TitleBar, prepareSettings, settingsNavItemListener, switchView, getCurrentView, ConfigManager, showTab, currentTab */
 const Workspace = (() => {
     const ws = document.getElementById('settingsContainer')
     const landing = document.getElementById('landingContainer')
     const nav = document.getElementById('settingsNavItemsContent')
     const OPEN_MS = 900
+
+    // Settings opened from a web tab (Stats, News...) brings the Play view forward, since its
+    // band is the modpack switcher; leaving settings returns to that tab. { tab, path }.
+    let returnTo = null
 
     // The blurred wallpaper of the release being configured, behind the settings.
     const ground = document.createElement('img')
@@ -45,6 +49,7 @@ const Workspace = (() => {
     }
 
     function fold(){
+        if(currentTab !== 'home') showTab('home')
         Slices.setMode('settings')
         TitleBar.setCurrent(null)
         setGear(true)
@@ -61,8 +66,11 @@ const Workspace = (() => {
     function unfold(){
         ws.classList.remove('is-open')
         Slices.setMode('play')
-        TitleBar.setCurrent('home')
         setGear(false)
+        const back = returnTo ?? { tab: 'home' }
+        returnTo = null
+        if(back.tab === 'home') TitleBar.setCurrent('home')
+        else showTab(back.tab, back.path)
         setTimeout(() => { if(!ws.classList.contains('is-open')) ws.style.display = 'none' }, 500)
     }
 
@@ -70,6 +78,8 @@ const Workspace = (() => {
     function transition(current, next, currentFadeTime, nextFadeTime, onCurrentFade, onNextFade){
         const run = async (fn) => { if(fn) await fn() }
         if(next === VIEWS.settings){
+            // A fresh open; a login that returns to settings keeps the tab recorded before it.
+            if(current === VIEWS.landing) returnTo = { tab: currentTab }
             if(current === VIEWS.landing || current === VIEWS.settings){
                 fold()
                 run(onCurrentFade).then(() => setTimeout(() => run(onNextFade), OPEN_MS))
@@ -111,9 +121,13 @@ const Workspace = (() => {
         if(navId) settingsNavItemListener(document.getElementById(navId), false)
     }
 
-    /** Save and return to Play. Resolves when the slices have unfolded. */
-    function close(){
+    /**
+     * Save and leave settings: to the tab settings was opened from, or to `tab` when given.
+     * Resolves when the slices have unfolded.
+     */
+    function close(tab, path){
         if(getCurrentView() !== VIEWS.settings) return Promise.resolve()
+        if(tab) returnTo = { tab, path }
         document.getElementById('settingsNavDone').click()
         return new Promise(resolve => setTimeout(resolve, 500))
     }

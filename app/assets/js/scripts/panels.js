@@ -41,7 +41,9 @@ const Panels = (() => {
         const net = l?.network
         const you = l?.you
         const top = you?.topMode ? MODES.find(m => m.name === you.topMode) : null
-        const rows = (l?.challenges?.today || []).filter(c => MODES.some(m => m.id === c.game) && Number.isFinite(Number(c.multiplier))).slice(0, 2).map(c => `
+        // Signed in, the site leads with the player's own goals (`personal`), the day's shared board after.
+        const shownToday = (l?.challenges?.today || []).filter(c => MODES.some(m => m.id === c.game) && Number.isFinite(Number(c.multiplier))).slice(0, 2)
+        const rows = shownToday.map(c => `
             <button class="ch-row" data-tab-link="challenges">
                 <img src="${modeIcon(c.game)}" alt="" title="${escapeHtml(MODES.find(m => m.id === c.game)?.name ?? c.game)}">
                 <span class="ch-name">${escapeHtml(c.name)}</span>
@@ -61,7 +63,7 @@ const Panels = (() => {
                 <div><b>${count(you.wins)}</b><span>${t('wins')}</span></div>
                 <div><b>${ratio(you.kills, you.deaths)}</b><span>${t('kd')}</span></div>
             </div>` : ''}
-            ${rows ? `<div class="np-h np-gap"><span>${t('todaysChallenges')}</span><i></i></div>${rows}` : ''}
+            ${rows ? `<div class="np-h np-gap"><span>${t(shownToday.some(c => c.personal === true) ? 'yourChallenges' : 'todaysChallenges')}</span><i></i></div>${rows}` : ''}
             <div class="np-foot"><span class="mono">${l?.challenges ? t('openChallenges', { n: count(l.challenges.open) }) : ''}</span><button data-tab-link="challenges" class="np-link">${t('allChallenges')}</button></div>
         </div>`
     }
@@ -109,7 +111,7 @@ const Panels = (() => {
         const q = new URLSearchParams({ release: r.id })
         if(player) q.set('player', player)
         const [res] = await Promise.allSettled([
-            ipcRenderer.invoke('web:fetchJson', `/api/launcher/live?${q}`),
+            ipcRenderer.invoke('web:live', q.toString()),
             ping(r)
         ])
         if(res.status === 'fulfilled' && res.value.ok) live.set(r.id, res.value.data)
@@ -162,7 +164,7 @@ const Panels = (() => {
             const player = ConfigManager.getSelectedAccount()?.uuid
             const q = new URLSearchParams({ release: net.id })
             if(player) q.set('player', player)
-            const res = await ipcRenderer.invoke('web:fetchJson', `/api/launcher/live?${q}`).catch(() => null)
+            const res = await ipcRenderer.invoke('web:live', q.toString()).catch(() => null)
             if(res?.ok){ l = res.data; live.set(net.id, l) }
         }
         if(!l) return
@@ -170,7 +172,7 @@ const Panels = (() => {
         const first = l.challenges?.today?.[0]
         TitleBar.setBadge('challenges', l.challenges?.open ? String(l.challenges.open) : '')
         TitleBar.setPeek('challenges', first ? {
-            img: wall[0], kicker: Lang.queryJS('panels.peekChallenge'), title: first.name,
+            img: wall[0], kicker: Lang.queryJS(first.personal === true ? 'panels.peekChallengeYours' : 'panels.peekChallenge'), title: first.name,
             meta: Lang.queryJS('panels.peekChallengeMeta', { mult: first.multiplier.toFixed(1), n: l.challenges.open })
         } : null)
         TitleBar.setPeek('stats', l.you ? {

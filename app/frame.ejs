@@ -1,16 +1,19 @@
 <%#
     The title bar (36px, --frame-h): the window's drag handle, the launcher's navigation (titlebar.js),
     the coin balance reported by the website (shell.js), settings, the account and the window controls.
+    With the native frame (settings.launcher.nativeFrame) the system draws the title bar: this bar
+    is then only the navigation, without the window controls and not a drag handle.
     Ids read by other scripts: frameCoins, frameCoinsValue, settingsMediaButton, image_seal_container,
     updateDot, avatarOverlay, avatarContainer, user_text.
 %>
 <%
     const tabs = ['home', 'challenges', 'stats', 'news']
     const winButton = 'winbtn frameButton'
+    const native = typeof nativeFrame !== 'undefined' && nativeFrame
 %>
-<div id="frameBar" class="tb is-bare app-drag select-none">
+<div id="frameBar" class="tb is-bare <%= native ? 'is-native' : 'app-drag' %> select-none">
     <span class="horizon"></span>
-    <%if (process.platform === 'darwin') { %>
+    <%if (!native && process.platform === 'darwin') { %>
         <div id="frameButtonDockDarwin" class="app-no-drag flex items-center gap-2 pl-3 pr-2">
             <button class="fCb h-3 w-3 rounded-full !bg-[#ff5f57] hover:brightness-110" id="frameButtonDarwin_close" tabIndex="-1" aria-label="<%= lang('frame.close') %>"></button>
             <button class="fMb h-3 w-3 rounded-full !bg-[#febc2e] hover:brightness-110" id="frameButtonDarwin_minimize" tabIndex="-1" aria-label="<%= lang('frame.minimize') %>"></button>
@@ -56,7 +59,7 @@
         <span id="user_text"><%- lang('landing.usernamePlaceholder') %></span>
         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="color: rgba(255,255,255,.5)"><path d="M6 9l6 6 6-6"/></svg>
     </button>
-    <%if (process.platform !== 'darwin') { %>
+    <%if (!native && process.platform !== 'darwin') { %>
         <span class="tb-sep"></span>
         <div id="frameButtonDockWin" class="app-no-drag flex h-full">
             <button class="<%= winButton %> fMb" id="frameButton_minimize" tabIndex="-1" aria-label="<%= lang('frame.minimize') %>">

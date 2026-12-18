@@ -8,6 +8,7 @@
  */
 const { ipcRenderer } = require('electron')
 const Lang = require('./assets/js/langloader')
+require('./assets/js/motion').init()
 const Web = require('./assets/js/weburl')
 const { createFriendsModel, activityLine, ago, followPlace, partyWhereKey, confirmStep, CROWN_SVG, PARTY_TICK_MS, MODES, NAME } = require('./assets/js/friendsmodel')
 
@@ -302,8 +303,8 @@ $('fwPin').addEventListener('click', async () => {
     $('fwPin').setAttribute('aria-pressed', String(!!on))
 })
 $('fwPutBack').addEventListener('click', () => ipcRenderer.invoke('friends:window', 'putBack'))
-$('fwMinimize').addEventListener('click', () => ipcRenderer.invoke('friends:window', 'minimize'))
-$('fwClose').addEventListener('click', () => ipcRenderer.invoke('friends:window', 'close'))
+$('fwMinimize')?.addEventListener('click', () => ipcRenderer.invoke('friends:window', 'minimize'))
+$('fwClose')?.addEventListener('click', () => ipcRenderer.invoke('friends:window', 'close'))
 document.addEventListener('keydown', e => {
     if(e.key !== 'Escape') return
     if(confirming || partyConfirm){ confirming = null; partyConfirm = null; render(); return }

@@ -103,15 +103,25 @@
 #settingsContainer .ws-min{display:flex;align-items:center;gap:14px}
 #settingsContainer .ws-min .rangeSlider{width:200px}
 #settingsContainer .ws-min .settingsMemoryLabel{min-width:44px;font:500 15px 'Geist Mono',ui-monospace,monospace;color:#fff;text-align:right}
+/* Both labels take a typed amount: a faint box on hover says so, a ring while typing */
+#settingsContainer .settingsMemoryLabel[contenteditable]{margin:-6px -10px;padding:6px 10px;border-radius:10px;outline:0;cursor:text;transition:background .15s,box-shadow .15s}
+#settingsContainer .settingsMemoryLabel[contenteditable]:hover{background:rgba(255,255,255,.05)}
+#settingsContainer .settingsMemoryLabel[contenteditable]:focus{background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.35)}
+/* Room for '6.5G' while it is retyped, so the text beside it holds still */
+#settingsContainer .ws-mem-big{min-width:3.4ch}
 #settingsContainer .rangeSlider{position:relative;width:100%;height:4px;margin:8px 0;border-radius:2px;background:rgba(255,255,255,.12)}
 #settingsContainer .rangeSliderBar{height:4px;border-radius:2px;background:var(--acc)}
 #settingsContainer .rangeSliderTrack{width:18px;height:18px;top:-7px;margin-top:0;border-radius:50%;background:#fff;box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 35%,transparent),0 1px 3px rgba(0,0,0,.4);cursor:grab}
 
 /* Version (About, Updates) */
 #settingsContainer .ws-version{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:22px 0;border-bottom:1px solid rgba(255,255,255,.08)}
-#settingsContainer .ws-version-title{font:500 11px 'Geist Mono',ui-monospace,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--acc-text)}
+#settingsContainer .ws-version-title{display:flex;align-items:center;gap:10px;font:500 11px 'Geist Mono',ui-monospace,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--acc-text)}
+#settingsContainer #settingsAboutCurrentVersionCheck,#settingsContainer #settingsUpdateVersionCheck{display:inline-flex;align-items:center;justify-content:center;flex:none;width:18px;height:18px;margin:0;border-radius:50%;font:700 11px/1 system-ui,sans-serif;letter-spacing:0;color:#0b0d10;box-shadow:none}
 #settingsContainer .ws-version-big{margin:10px 0 8px;font:500 56px 'Geist Mono',ui-monospace,monospace;letter-spacing:-.05em;line-height:.9;color:#fff}
+#settingsContainer .ws-version .rd{padding-left:0}
 #settingsContainer .ws-links{display:flex;flex-wrap:wrap;gap:8px;padding:18px 0}
+#settingsContainer .settingsChangelogContainer{margin-top:28px;padding:4px 24px 10px}
+#settingsContainer .settingsChangelogContainer>.gh{margin-top:16px}
 #settingsContainer .settingsChangelogContent{padding:14px 0 6px}
 #settingsContainer .settingsChangelogText{margin-top:8px;font-size:13px;line-height:1.6;color:rgba(255,255,255,.7)}
 #settingsContainer .settingsChangelogText a{color:var(--acc-text)}
@@ -156,12 +166,20 @@
 #settingsContainer .settingsSelectSelected:after{display:none}
 #settingsContainer .settingsSelectOptions{position:absolute;top:42px;left:0;right:0;z-index:5;max-height:240px;overflow-y:auto;padding:6px;border-radius:12px;background:rgba(18,20,26,.96);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 20px 50px -16px rgba(0,0,0,.8)}
 #settingsContainer .settingsSelectOptions>div{display:flex;align-items:center;gap:10px}
+#settingsContainer .settingsSelectOptions::-webkit-scrollbar{width:10px}
+#settingsContainer .settingsSelectOptions::-webkit-scrollbar-track{background:transparent;margin:12px 0}
+#settingsContainer .settingsSelectOptions::-webkit-scrollbar-thumb{background:rgb(255 255 255 / .16);border:3px solid transparent;background-clip:padding-box;border-radius:999px}
+#settingsContainer .settingsSelectOptions::-webkit-scrollbar-thumb:hover{background-color:rgb(255 255 255 / .3)}
 #settingsContainer .settingsSelectSelected{gap:10px}
 #settingsContainer :is(.settingsSelectSelected,.settingsSelectOptions) span:not(.ws-icon){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #settingsContainer :is(.settingsSelectSelected,.settingsSelectOptions) .ws-icon{width:22px;height:22px;border-radius:5px}
 #settingsContainer :is(.settingsSelectSelected,.settingsSelectOptions) .ws-icon svg{width:13px;height:13px}
 #settingsContainer .settingsSelectOptions div{padding:8px 10px;border-radius:8px;font-size:13px;color:rgba(255,255,255,.85);cursor:pointer}
 #settingsContainer .settingsSelectOptions div:hover,#settingsContainer .settingsSelectOptions div[selected]{background:rgba(255,255,255,.08);color:#fff}
+#settingsContainer .settingsSelectSearch{position:sticky;top:0;z-index:1;display:block;width:100%;box-sizing:border-box;margin:0 0 6px;padding:9px 10px;border:0;border-radius:8px;background:rgb(26,28,35);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 0 0 6px rgb(18,20,26);color:#fff;font:13px 'Geist',system-ui,sans-serif;outline:none}
+#settingsContainer .settingsSelectSearch:focus{box-shadow:inset 0 0 0 1px rgba(255,255,255,.25),0 0 0 6px rgb(18,20,26)}
+#settingsContainer .settingsSelectSearch::placeholder{color:rgba(255,255,255,.4)}
+#settingsContainer .settingsSelectOptions>div[hidden]{display:none}
 
 /* Icon tiles (settings.js): a server, pack or mod icon, a glyph until the icon has loaded */
 #settingsContainer .ws-item{display:flex;align-items:center;gap:14px;min-width:0}
@@ -173,30 +191,106 @@
 #settingsContainer .settingsSubModContainer .ws-icon{width:28px;height:28px;border-radius:6px}
 #settingsContainer .settingsSubModContainer .ws-icon svg{width:15px;height:15px}
 
-/* Settings sync rows (settings.js): a server or a pack per row */
-#settingsContainer #settingsSyncServersContent,#settingsContainer #settingsSyncPacksContent{display:flex;flex-direction:column}
-#settingsContainer .settingsSyncServer,#settingsContainer .settingsSyncPack{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:0;padding:12px 0;border:0;border-bottom:1px solid rgba(255,255,255,.08);border-radius:0;background:none}
-#settingsContainer .settingsSyncServerName,#settingsContainer .settingsSyncPackName{font-size:14px;font-weight:600;color:#fff}
-#settingsContainer .settingsSyncServerVersion,#settingsContainer .settingsSyncPackInfo{font:400 11.5px 'Geist Mono',ui-monospace,monospace;color:rgba(255,255,255,.5)}
-#settingsContainer .settingsSyncServerNote{font-size:12px;color:rgba(255,255,255,.45)}
+/* Sync tab (settings.js): a settings table (modpacks × setting types) and a packs table (packs ×
+   modpacks). A filled square is shared; the line under each table explains the square under the
+   pointer. */
+#settingsContainer .syncSimpleRow{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+#settingsContainer .syncSimpleRow[inactive] .ws-icon{opacity:.45}
+#settingsContainer .syncSimpleRow .syncRowSub{white-space:normal}
+#settingsContainer .syncAdvancedOpen{display:inline-flex;align-items:center;gap:6px}
+#settingsContainer .syncAdvancedOpen svg{width:15px;height:15px}
+/* The Advanced panel: slides in from the right over the Sync tab, below the section bar */
+#settingsContainer #syncDrawer{position:absolute;top:64px;left:0;right:0;bottom:0;z-index:30}
+#settingsContainer #syncDrawer[hidden]{display:none}
+#settingsContainer .syncDrawerScrim{position:absolute;inset:0;background:rgba(5,6,9,.55);backdrop-filter:blur(3px);opacity:0;transition:opacity .3s}
+#settingsContainer #syncDrawer[open] .syncDrawerScrim{opacity:1}
+#settingsContainer .syncDrawerPanel{position:absolute;top:0;right:0;bottom:0;width:min(1000px,calc(100% - 56px));display:flex;flex-direction:column;background:#13151c;box-shadow:-1px 0 0 rgba(255,255,255,.08),-30px 0 70px -20px rgba(0,0,0,.8);outline:none;transform:translateX(100%);transition:transform .32s cubic-bezier(.3,.9,.3,1)}
+#settingsContainer #syncDrawer[open] .syncDrawerPanel{transform:none}
+#settingsContainer .syncDrawerHead{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;padding:22px 32px 16px;border-bottom:1px solid rgba(255,255,255,.08)}
+#settingsContainer .syncDrawerHead h2{margin:0;font-size:18px;font-weight:600}
+#settingsContainer .syncDrawerClose{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;flex:none;border:0;border-radius:9px;background:rgba(255,255,255,.06);color:rgba(255,255,255,.75);cursor:pointer}
+#settingsContainer .syncDrawerClose:hover{background:rgba(255,255,255,.12);color:#fff}
+#settingsContainer .syncDrawerClose svg{width:18px;height:18px}
+#settingsContainer .syncDrawerBody{flex:1;overflow-y:auto;padding:0 32px 40px}
+#settingsContainer .syncDrawerBody[disabled]{opacity:.45;pointer-events:none}
+#settingsContainer .syncDrawerBody .syncViews{margin-top:18px}
+#settingsContainer .syncDrawerBody .syncStory{margin-bottom:8px}
+@media (prefers-reduced-motion: reduce){#settingsContainer .syncDrawerPanel,#settingsContainer .syncDrawerScrim{transition:none}}
 #settingsContainer .settingsSyncPackModes{display:flex;gap:2px;padding:3px;border-radius:9px;background:rgba(255,255,255,.06)}
 #settingsContainer .settingsSyncPackMode{height:28px;padding:0 10px;border:0;border-radius:7px;background:none;color:rgba(255,255,255,.6);font:500 12px 'Geist',system-ui,sans-serif;cursor:pointer}
 #settingsContainer .settingsSyncPackMode[selected]{background:rgba(255,255,255,.14);color:#fff}
 #settingsContainer #settingsSyncServersContainer[disabled],#settingsContainer #settingsSyncPacksContainer[disabled]{opacity:.45;pointer-events:none}
-#settingsContainer .settingsSyncCats{flex-wrap:wrap;width:max-content;max-width:100%;margin-top:10px}
-#settingsContainer .settingsSyncServerBlock{border-bottom:1px solid rgba(255,255,255,.08)}
-#settingsContainer .settingsSyncServerBlock .settingsSyncServer{border-bottom:0}
-#settingsContainer .settingsSyncServerControls{display:flex;align-items:center;gap:12px}
-#settingsContainer .settingsSyncServerCats{margin:0 0 12px}
-#settingsContainer .settingsSyncServerCats[hidden]{display:none}
+#settingsContainer .syncViews{width:max-content;margin-top:20px}
+#settingsContainer .syncIntro{display:flex;align-items:flex-start;justify-content:space-between;gap:28px;padding:18px 0 14px}
+#settingsContainer .syncIntro .rd{max-width:64ch}
+#settingsContainer .syncLegend{display:flex;flex-direction:column;gap:7px;flex:none;padding-top:2px}
+#settingsContainer #syncPacksLegend{display:grid;grid-template-columns:auto auto;gap:7px 18px}
+#settingsContainer .syncLegend > span{display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(255,255,255,.7);white-space:nowrap}
+#settingsContainer .syncLegend .syncSq{width:16px;height:16px;border-radius:5px;font-size:10px;cursor:default}
+#settingsContainer .syncTable{display:flex;flex-direction:column;overflow-x:auto;border-radius:12px;background:rgba(255,255,255,.025);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}
+#settingsContainer .syncRow{display:grid;grid-template-columns:minmax(190px,1.9fr) repeat(9,minmax(46px,1fr));align-items:stretch;min-height:52px;border-top:1px solid rgba(255,255,255,.05)}
+#settingsContainer .syncPacksTable .syncRow{grid-template-columns:260px repeat(var(--targets,1),minmax(76px,1fr));min-height:66px}
+#settingsContainer .syncRow.syncHead{min-height:0;border-top:0;border-bottom:1px solid rgba(255,255,255,.08)}
+#settingsContainer .syncRow[external]{border-top:2px solid rgba(183,181,252,.18);background:rgba(119,119,223,.05)}
+#settingsContainer .syncRowLabel{display:flex;align-items:center;gap:10px;min-width:0;padding:8px 12px}
+#settingsContainer .syncPacksTable .syncRowLabel{position:sticky;left:0;z-index:1;background:rgb(21 23 29)}
+#settingsContainer .syncCorner{align-items:flex-end;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.5)}
+#settingsContainer .syncRowLabel .ws-icon{width:30px;height:30px;border-radius:7px}
+#settingsContainer .syncRowLabel .ws-icon svg{width:15px;height:15px}
+#settingsContainer .syncRow[inactive] .syncRowLabel .ws-icon{opacity:.45}
+#settingsContainer .syncRowText{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+#settingsContainer .syncRowName{font-size:13px;font-weight:600;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#settingsContainer .syncRowSub{font-size:11px;color:rgba(255,255,255,.5);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#settingsContainer .syncRow[external] .syncRowSub{color:rgb(183 181 252 / .9)}
+#settingsContainer .syncPackModes{width:max-content;margin-top:5px;padding:2px}
+#settingsContainer .syncPackModes .settingsSyncPackMode{height:22px;padding:0 8px;font-size:11px;border-radius:6px}
+#settingsContainer .syncLock{display:inline-flex;color:rgba(255,255,255,.5)}
+#settingsContainer .syncLock svg{width:16px;height:16px}
+#settingsContainer .syncDirChip{align-self:flex-start;flex:none;height:22px;margin-top:4px;padding:0 9px;border:0;border-radius:12px;background:rgba(183,181,252,.14);color:#D9D8FF;font:500 11px 'Geist',system-ui,sans-serif;white-space:nowrap;cursor:pointer}
+#settingsContainer .syncDirChip:hover{background:rgba(183,181,252,.24)}
+#settingsContainer .syncCol{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;padding:12px 1px 9px;border:0;background:none;color:#fff;font:600 11px/1.15 'Geist',system-ui,sans-serif;text-align:center;cursor:pointer;transition:background .15s}
+#settingsContainer .syncCol small{font-weight:400;font-size:10.5px;color:rgba(255,255,255,.5)}
+#settingsContainer .syncCol[off] span{color:rgba(255,255,255,.4);text-decoration:line-through}
+#settingsContainer .syncCol:hover,#settingsContainer .syncCol[hot],#settingsContainer .syncCell[hot],#settingsContainer .syncPackCol[hot]{background:rgba(119,119,223,.08)}
+#settingsContainer .syncPackCol{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;padding:10px 4px 8px;min-width:0}
+#settingsContainer .syncPackCol .ws-icon{width:24px;height:24px;border-radius:6px}
+#settingsContainer .syncPackCol .ws-icon svg{width:13px;height:13px}
+#settingsContainer .syncPackCol span{max-width:100%;font-size:11px;font-weight:600;line-height:1.2;text-align:center;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#settingsContainer .syncPacksTable .syncRow[hot] .syncRowLabel{background:rgb(27 29 38)}
+#settingsContainer .syncCell{display:flex;align-items:center;justify-content:center;transition:background .15s}
+#settingsContainer .syncSq{display:inline-flex;align-items:center;justify-content:center;flex:none;width:26px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.22);color:#fff;font:700 13px 'Geist',system-ui,sans-serif;font-style:normal;cursor:default;touch-action:none;user-select:none;transition:transform .15s,background .15s,box-shadow .15s,opacity .15s}
+#settingsContainer button.syncSq{cursor:pointer}
+#settingsContainer button.syncSq:hover{transform:scale(1.12);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.5)}
+#settingsContainer .syncSq[shared]{background:var(--ion-aqua,#7777DF);box-shadow:none}
+#settingsContainer .syncSq[shared][pending]{opacity:.5}
+#settingsContainer .syncSq[reach]{background:#B7B5FC;box-shadow:0 0 0 3px rgba(183,181,252,.25)}
+#settingsContainer .syncSq[dim]{opacity:.35}
+#settingsContainer .syncSq[inactive]{box-shadow:none}
+#settingsContainer .syncSq[inactive]::before{content:'';width:10px;height:2px;border-radius:1px;background:rgba(255,255,255,.25)}
+#settingsContainer .syncSq[origin]{background:#B7B5FC;box-shadow:none;color:#0c0d12}
+#settingsContainer .syncSq[excluded]{background:rgba(240,113,120,.16);box-shadow:inset 0 0 0 1.5px #F07178;color:#F07178}
+#settingsContainer .syncSq[conflict]{background:rgba(255,179,71,.16);box-shadow:inset 0 0 0 1.5px rgb(255,179,71);color:rgb(255,179,71)}
+#settingsContainer .syncSq[nofit]{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.14);color:rgba(255,255,255,.45)}
+#settingsContainer .syncStory{display:flex;align-items:center;gap:12px;min-height:46px;margin-top:12px;padding:12px 16px;border-radius:12px;background:rgba(255,255,255,.03);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);transition:background .2s,box-shadow .2s}
+#settingsContainer .syncStory[hot]{background:rgba(119,119,223,.12);box-shadow:inset 0 0 0 1px rgba(183,181,252,.35)}
+#settingsContainer .syncStory svg{flex:none;width:20px;height:20px;color:#B7B5FC}
+#settingsContainer .syncStoryTitle{font-size:13.5px;font-weight:600;line-height:1.4;color:#fff}
+#settingsContainer .syncStoryBody{margin-top:2px;font-size:12.5px;line-height:1.45;color:rgba(255,255,255,.7)}
+@media (prefers-reduced-motion: reduce){#settingsContainer .syncSq,#settingsContainer .syncStory,#settingsContainer .syncCol,#settingsContainer .syncCell{transition:none}}
+/* Removed packs: one row each, with a way to restore it */
+#settingsContainer #settingsSyncTrashContent{display:flex;flex-direction:column}
+#settingsContainer .settingsSyncPack{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:0;padding:12px 0;border:0;border-bottom:1px solid rgba(255,255,255,.08);border-radius:0;background:none}
+#settingsContainer .settingsSyncPackDetails{display:flex;flex-direction:column;gap:2px;min-width:0}
+#settingsContainer .settingsSyncPackName{font-size:14px;font-weight:600;color:#fff}
+#settingsContainer .settingsSyncPackInfo{font:400 11.5px 'Geist Mono',ui-monospace,monospace;color:rgba(255,255,255,.5)}
 #settingsContainer .settingsSyncLink{height:28px;padding:0 10px;border:0;border-radius:7px;background:rgba(255,255,255,.06);color:rgba(255,255,255,.75);font:500 12px 'Geist',system-ui,sans-serif;cursor:pointer}
 #settingsContainer .settingsSyncLink:hover{background:rgba(255,255,255,.12);color:#fff}
-#settingsContainer .settingsSyncPackActions{display:flex;align-items:center;gap:8px;flex-shrink:0}
-#settingsContainer .settingsSyncPack[conflict] .settingsSyncPackInfo,#settingsContainer #settingsSyncLastInfo[error]{color:rgb(255,179,71)}
+#settingsContainer #settingsSyncLastInfo[error]{color:rgb(255,179,71)}
 #settingsContainer #settingsSyncLastRow{margin-top:18px}
 #settingsContainer .settingsSyncNotice{margin:6px 0 10px;padding:10px 12px;border-radius:9px;background:rgba(255,179,71,.1);color:rgb(255,200,120)}
 #settingsContainer .settingsSyncHeldItem{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:6px 0 10px;padding:10px 12px;border-radius:9px;background:rgba(255,179,71,.1)}
 #settingsContainer .settingsSyncHeldItem .rd{color:rgb(255,200,120)}
+#settingsContainer .settingsSyncPackActions{display:flex;align-items:center;gap:8px;flex-shrink:0}
 #settingsContainer #settingsSyncTrashContainer{margin-top:18px}
 /* Pairing with a Minecraft outside the launcher: source picker, then direction */
 #settingsContainer #settingsSyncExternalSelect{flex:1;width:auto;min-width:0}

@@ -11,6 +11,9 @@ const remote                         = require('@electron/remote')
 const isDev                          = require('./assets/js/isdev')
 const { LoggerUtil }                 = require('helios-core')
 const Lang                           = require('./assets/js/langloader')
+// No animations (settings.launcher.reduceMotion): follows changes from settings in every window.
+const Motion                         = require('./assets/js/motion')
+Motion.init($)
 
 const loggerUICore             = LoggerUtil.getLogger('UICore')
 const loggerAutoUpdater        = LoggerUtil.getLogger('AutoUpdater')

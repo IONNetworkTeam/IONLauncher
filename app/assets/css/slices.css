@@ -67,6 +67,8 @@
 .search input::placeholder{color:rgba(255,255,255,.4)}
 /* Title bar: the app's own chrome, solid, above the picture rather than on it */
 .tb{position:relative;z-index:60;height:36px;display:flex;align-items:center;padding-left:8px;background:#0a0b0f;border-bottom:1px solid rgba(255,255,255,.06);font-family:'Geist',system-ui,sans-serif}
+/* Native frame (settings.launcher.nativeFrame): the system draws the window buttons, so the bar ends on the account button. */
+.tb.is-native{padding-right:8px}
 .tb-brand{display:flex;align-items:center;gap:9px;height:28px;padding:0 10px 0 6px;border:0;border-radius:7px;background:none;color:#fff;font:600 12.5px 'Geist',system-ui,sans-serif;cursor:pointer;transition:background .2s}
 .tb-brand:hover{background:rgba(255,255,255,.07)}
 .mb{display:flex;gap:2px;margin-left:8px;padding-left:10px;border-left:1px solid rgba(255,255,255,.08)}

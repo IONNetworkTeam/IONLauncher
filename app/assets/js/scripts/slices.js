@@ -6,7 +6,7 @@
  * Loaded after landing.js (GameState, updateSelectedServer, launch functions) and shell.js
  * (showTab). Library and panels hook in through Slices.onOpen / Slices.libraryPick.
  */
-/* global ConfigManager, DistroAPI, GameState, updateSelectedServer, ipcRenderer, shell, Lang, LoggerUtil, escapeHtml, showTab, Library */
+/* global ConfigManager, DistroAPI, GameState, updateSelectedServer, ipcRenderer, shell, Lang, LoggerUtil, escapeHtml, showTab, Library, Motion */
 const { WallCycle } = require('./assets/js/wallcycle')
 const { mergeReleases, sanitizePresentation, shelfAfterPick, initialShelf } = require('./assets/js/releasemodel')
 const { pathToFileURL } = require('url')
@@ -290,7 +290,8 @@ const Slices = (() => {
         if(!c || mode !== 'play') return
         cycleTimer = setTimeout(() => {
             const el = nodes.get(id)
-            if(el) paintFrame(el, c.advance(), false)
+            // No animations holds the wallpaper still; the timer keeps going so it resumes when turned back on.
+            if(el && !Motion.reduced()) paintFrame(el, c.advance(), false)
             scheduleCycle()
         }, CYCLE_MS)
     }

@@ -87,7 +87,7 @@ const TitleBar = (() => {
         // A News peek opens the newest post itself.
         const path = tab === 'news' && item.dataset.peek && window.ionNewestArticle
             ? `/blog/${encodeURIComponent(window.ionNewestArticle.slug)}` : undefined
-        if(getCurrentView() === VIEWS.settings && typeof Workspace !== 'undefined') Workspace.close().then(() => showTab(tab, path))
+        if(getCurrentView() === VIEWS.settings && typeof Workspace !== 'undefined') Workspace.close(tab, path)
         else showTab(tab, path)
     })
 

@@ -94,6 +94,9 @@ class ModrinthSource {
         this.name = 'Modrinth'
         this.request = request || ((url, options) => require('got')(url, options))
         this.projectCache = new Map()
+        // sha1 -> project id, or null when Modrinth doesn't know the file. A file's hash names one
+        // file forever, so a folder looked at again only asks about files not seen before.
+        this.identified = new Map()
     }
 
     async api(pathAndQuery, json){
@@ -165,11 +168,18 @@ class ModrinthSource {
 
     /** Which project each file (by SHA-1) belongs to; files Modrinth doesn't know are left out. */
     async identifyFiles(sha1s){
-        if(sha1s.length === 0) return {}
-        const body = await this.api('/version_files', { hashes: sha1s, algorithm: 'sha1' })
+        const unknown = [...new Set(sha1s)].filter(h => !this.identified.has(h))
+        if(unknown.length > 0){
+            const body = await this.api('/version_files', { hashes: unknown, algorithm: 'sha1' })
+            for(const h of unknown) this.identified.set(h, null)
+            for(const [hash, v] of Object.entries(body ?? {})){
+                this.identified.set(hash, v.project_id)
+            }
+        }
         const out = {}
-        for(const [hash, v] of Object.entries(body ?? {})){
-            out[hash] = v.project_id
+        for(const h of sha1s){
+            const project = this.identified.get(h)
+            if(project != null) out[h] = project
         }
         return out
     }

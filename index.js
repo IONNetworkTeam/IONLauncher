@@ -2,7 +2,7 @@ const remoteMain = require('@electron/remote/main')
 remoteMain.initialize()
 
 // Requirements
-const { app, BrowserWindow, ipcMain, Menu, safeStorage, screen, session, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, nativeImage, safeStorage, screen, session, shell } = require('electron')
 const autoUpdater                       = require('electron-updater').autoUpdater
 const ejse                              = require('ejs-electron')
 const fs                                = require('fs')
@@ -17,6 +17,10 @@ const WebAuth                           = require('./app/assets/js/webauth')
 const MinecraftLink                     = require('./app/assets/js/mclink')
 const Friends                           = require('./app/assets/js/friends')
 const { createWallStore }               = require('./app/assets/js/wallstore')
+const DesktopEntry                      = require('./app/assets/js/desktopentry')
+
+// A development run names its windows apart from an installed launcher (desktopentry.js).
+if(process.platform === 'linux' && !app.isPackaged) app.setDesktopName(`${DesktopEntry.DEV_ID}.desktop`)
 const { LoggerUtil }                    = require('helios-core')
 
 // Setup Lang
@@ -278,7 +282,45 @@ function startWallpapers(win){
     })
 }
 
+/**
+ * Whether the windows use the system's title bar and borders (settings.launcher.nativeFrame).
+ * Read from config.json here because ConfigManager lives in the renderer; it is read once,
+ * at window creation, so a change applies after a restart.
+ */
+function readNativeFrame(){
+    return readLauncherFlag('nativeFrame')
+}
+
+/** A true/false setting under settings.launcher in config.json; false when it cannot be read. */
+function readLauncherFlag(key){
+    try {
+        const config = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'config.json'), 'utf-8'))
+        return config?.settings?.launcher?.[key] === true
+    } catch {
+        return false
+    }
+}
+
+/*
+ * No animations (settings.launcher.reduceMotion). The pages render with it from the ejs data, so
+ * there is no flash of motion on load; a change in settings comes here and goes to every open
+ * window (motion.js), and to the ejs data for windows opened later.
+ */
+ipcMain.on('app:reduceMotion', (_e, on) => {
+    ejse.data('reduceMotion', !!on)
+    for(const w of BrowserWindow.getAllWindows()){
+        if(!w.isDestroyed()) w.webContents.send('app:reduceMotion', !!on)
+    }
+})
+
+ipcMain.on('app:relaunch', () => {
+    app.relaunch()
+    app.quit()
+})
+
 function createWindow() {
+
+    const nativeFrame = readNativeFrame()
 
     win = new BrowserWindow({
         width: 1180,
@@ -286,7 +328,7 @@ function createWindow() {
         minWidth: 980,
         minHeight: 620,
         icon: getPlatformIcon('SealCircle'),
-        frame: false,
+        frame: nativeFrame,
         webPreferences: {
             preload: path.join(__dirname, 'app', 'assets', 'js', 'preloader.js'),
             nodeIntegration: true,
@@ -299,12 +341,16 @@ function createWindow() {
     remoteMain.enable(win.webContents)
     WebAuth.init(win)
     // The friends system (app/assets/js/friends): registers its IPC handlers once.
-    Friends.init({ app, ipcMain, BrowserWindow, safeStorage, webAuth: WebAuth, web: Web, appDir: path.join(__dirname, 'app'), host: win, logger: LoggerUtil.getLogger('Friends') })
+    Friends.init({ app, ipcMain, BrowserWindow, safeStorage, webAuth: WebAuth, web: Web, appDir: path.join(__dirname, 'app'), host: win, nativeFrame, logger: LoggerUtil.getLogger('Friends') })
     startWallpapers(win)
 
     const data = {
         bkid: Math.floor((Math.random() * fs.readdirSync(path.join(__dirname, 'app', 'assets', 'images', 'backgrounds')).length)),
-        lang: (str, placeHolders) => LangLoader.queryEJS(str, placeHolders)
+        lang: (str, placeHolders) => LangLoader.queryEJS(str, placeHolders),
+        // The system draws the title bar and its buttons; the launcher's bar keeps only its navigation.
+        nativeFrame,
+        // Every page starts with animations off (motion.css) when the player turned them off.
+        reduceMotion: readLauncherFlag('reduceMotion')
     }
     Object.entries(data).forEach(([key, val]) => ejse.data(key, val))
 
@@ -507,15 +553,27 @@ ipcMain.handle('web:account', (_e, action, body) => {
 // Verify the selected Minecraft account for the website's signed-in account (mclink.js). The
 // renderer asks the player in between and hands over the account; the website session it reads
 // from the cookie and the challenge never leave this process.
+/** The website sign-in (the web tabs' `ion_session` JWT), or null when signed out. Never sent to the renderer. */
+async function readWebSession(){
+    const cookies = await session.fromPartition(Web.partition).cookies.get({ url: Web.url, name: 'ion_session' })
+    const value = cookies.find(c => c.value)?.value
+    if(!value) return null
+    try { return decodeURIComponent(value) } catch { return null }
+}
+
 const mcLink = MinecraftLink.createMinecraftLink({
     fetchJson: WebAuth.fetchJson,
     fetchMojang: (url, init) => fetch(url, init),
-    readSession: async () => {
-        const cookies = await session.fromPartition(Web.partition).cookies.get({ url: Web.url, name: 'ion_session' })
-        const value = cookies.find(c => c.value)?.value
-        if(!value) return null
-        try { return decodeURIComponent(value) } catch { return null }
-    }
+    readSession: readWebSession
+})
+
+// A slice's live panel (panels.js). Signed in, the site answers with the player's own challenge
+// goals instead of the day's shared board, so the session goes along; the renderer passes only
+// the query.
+ipcMain.handle('web:live', async (_e, query) => {
+    if(typeof query !== 'string' || query.length > 512) return { ok: false, status: 400 }
+    const ionSession = await readWebSession().catch(() => null)
+    return WebAuth.fetchJson(`/api/launcher/live?${new URLSearchParams(query)}`, ionSession ? { session: ionSession } : {})
 })
 ipcMain.handle('web:linkStart', () => mcLink.start())
 ipcMain.handle('web:linkConfirm', (_e, account) => mcLink.confirm(account))
@@ -640,8 +698,28 @@ app.on('ready', () => {
     const widest = Math.max(0, ...screen.getAllDisplays().map(d => d.size.width * d.scaleFactor))
     if(widest >= 3500) app.commandLine.appendSwitch('force-gpu-mem-available-mb', '1024')
 })
+// Linux: install the desktop entry before the window opens, so the taskbar finds its icon (and
+// later its download progress) from the first frame (desktopentry.js).
+app.on('ready', () => {
+    try {
+        DesktopEntry.syncDesktopEntry({
+            platform: process.platform,
+            env: process.env,
+            isPackaged: app.isPackaged,
+            execPath: process.execPath,
+            appPath: app.getAppPath(),
+            name: 'ION Launcher',
+            comment: 'Play the ION Network modpacks',
+            iconPng: () => nativeImage.createFromPath(getPlatformIcon('SealCircle')).resize({ width: DesktopEntry.ICON_SIZE, height: DesktopEntry.ICON_SIZE, quality: 'best' }).toPNG(),
+            logger: LoggerUtil.getLogger('DesktopEntry')
+        })
+    } catch(err) {
+        LoggerUtil.getLogger('DesktopEntry').warn('Could not install the desktop entry.', err)
+    }
+})
 app.on('ready', createWindow)
 app.on('ready', createMenu)
+
 
 app.on('window-all-closed', () => {
     // On macOS it is common for applications and their menu bar

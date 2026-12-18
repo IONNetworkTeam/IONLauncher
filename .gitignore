@@ -10,3 +10,6 @@
 
 # Git worktrees for isolated feature work.
 /.worktrees/
+
+# Development feedback comments and screenshots (ION_DEV_FEEDBACK=1, scripts/devfeedback.mjs).
+/.devfeedback/
