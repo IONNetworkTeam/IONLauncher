@@ -7,12 +7,17 @@
  *   → {type: "subscribe", channel: "user:notifications"}
  *   → {type: "ping"} every 30 s                 ← {type: "pong"}
  *   ← {channel: "user:notifications", data: {type: "friends" | "party" | "notification", event, …}}
+ *   → {type: "presence", state, release?}       ← {type: "presence_error", message} only when refused
  *
  * Frames whose `data.type` is "friends" or "party" are dispatched by `event`. The two types share
  * the names `invite` and `invite_expired`, so the caller tells them apart by `data.type`
  * (index.js renames party events to `party_<event>`). A ticket is single use
  * and short-lived, so one is fetched right before every connect. The socket reconnects with a
  * backoff from 1 s doubling to 30 s. The poll (`GET …/presence`) runs every 60 s regardless.
+ *
+ * The heartbeat (presence.js) rides the socket when `auth_ok` carries `presence: true`: a server
+ * that does not say so, or refuses a beat, leaves it on REST until the next connect. The server
+ * also hears the socket close, and ends "in the launcher" 15 s later unless a beat lands first.
  *
  * @module friends/live
  */
@@ -39,15 +44,17 @@ const silent = { info(){}, warn(){}, error(){} }
  * @param {(event: string, frame: Object) => void} deps.onEvent A friends event from the socket.
  * @param {(friends: Array) => void} deps.onSnapshot The poll's answer.
  * @param {(up: boolean) => void} [deps.onStatus] Whether the socket is authenticated right now.
+ * @param {(up: boolean) => void} [deps.onPresence] Whether the socket takes the heartbeat right now.
  * @param {Function} [deps.WebSocket] The WebSocket class (Node's global one).
  * @param {Object} [deps.timers] setTimeout/clearTimeout/setInterval/clearInterval, for tests.
  * @param {Object} [deps.logger]
  */
-function createLiveChannel({ ticket, poll, url, onEvent, onSnapshot, onStatus = () => {}, WebSocket: WS = globalThis.WebSocket, timers = {}, logger = silent }){
+function createLiveChannel({ ticket, poll, url, onEvent, onSnapshot, onStatus = () => {}, onPresence = () => {}, WebSocket: WS = globalThis.WebSocket, timers = {}, logger = silent }){
     const t = { setTimeout, clearTimeout, setInterval, clearInterval, ...timers }
     let running = false
     let socket = null
     let authed = false
+    let presenceUp = false
     let backoff = MIN_BACKOFF_MS
     let reconnectTimer = null
     let pingTimer = null
@@ -59,9 +66,16 @@ function createLiveChannel({ ticket, poll, url, onEvent, onSnapshot, onStatus = 
     }
 
     function setAuthed(up){
+        if(!up) setPresence(false)
         if(authed === up) return
         authed = up
         onStatus(up)
+    }
+
+    function setPresence(up){
+        if(presenceUp === up) return
+        presenceUp = up
+        onPresence(up)
     }
 
     function stopPing(){
@@ -99,6 +113,12 @@ function createLiveChannel({ ticket, poll, url, onEvent, onSnapshot, onStatus = 
             send({ type: 'subscribe', channel: CHANNEL })
             stopPing()
             pingTimer = t.setInterval(() => send({ type: 'ping' }), PING_MS)
+            setPresence(frame.presence === true)
+            return
+        }
+        if(frame.type === 'presence_error'){
+            logger.warn(`Live channel: heartbeat refused (${frame.message ?? 'no reason'}); back on REST until the next connect.`)
+            setPresence(false)
             return
         }
         if(frame.type === 'auth_error'){
@@ -180,7 +200,20 @@ function createLiveChannel({ ticket, poll, url, onEvent, onSnapshot, onStatus = 
         stop,
         /** The poll, now: used when the friends window opens. */
         poll: pollOnce,
+        /** Sends a heartbeat over the socket; false when the socket does not take it right now. */
+        sendPresence(p){
+            if(!presenceUp || !socket) return false
+            try {
+                socket.send(JSON.stringify({ type: 'presence', ...p }))
+                return true
+            } catch(err) {
+                logger.warn('Live channel: could not send the heartbeat.', err)
+                setPresence(false)
+                return false
+            }
+        },
         get connected(){ return authed },
+        get presence(){ return presenceUp },
         get running(){ return running }
     }
 }

@@ -180,3 +180,75 @@ test('passes party frames too, by their own event set', async () => {
     s.receive({ channel: CHANNEL, data: { type: 'party', event: 'follow', partyId: 'p1', leader: { uuid: 'l', name: 'L' }, where: { gamemode: 'bowbash', release: 'ion_net' } } })
     assert.deepEqual(h.events.map(([e, f]) => `${f.type}:${e}`), ['party:invite', 'party:updated', 'party:invite_expired', 'party:disbanded', 'party:disbanded', 'party:follow'])
 })
+
+function presenceHarness(){
+    const c = clock()
+    const { FakeWS, sockets } = fakeSocketClass()
+    const presence = []
+    const live = createLiveChannel({
+        ticket: async () => ({ ok: true, data: { ticket: 'tk' } }),
+        poll: async () => ({ ok: true, data: { friends: [] } }),
+        url: 'wss://example.test/ws',
+        onEvent: () => {},
+        onSnapshot: () => {},
+        onPresence: up => presence.push(up),
+        WebSocket: FakeWS,
+        timers: c.timers
+    })
+    return { live, c, sockets, presence }
+}
+
+test('the heartbeat rides the socket only when auth_ok offers it', async () => {
+    const h = presenceHarness()
+    h.live.start(); await flush()
+    const s = h.sockets[0]
+    s.open()
+    assert.equal(h.live.sendPresence({ state: 'idle' }), false)
+    s.receive({ type: 'auth_ok', mcUuid: 'me' })
+    assert.equal(h.live.presence, false)
+    assert.equal(h.live.sendPresence({ state: 'idle' }), false)
+    assert.deepEqual(h.presence, [])
+    assert.ok(!s.sent.some(f => f.type === 'presence'))
+})
+
+test('an offered heartbeat is sent as a presence frame', async () => {
+    const h = presenceHarness()
+    h.live.start(); await flush()
+    const s = h.sockets[0]
+    s.open()
+    s.receive({ type: 'auth_ok', mcUuid: 'me', presence: true })
+    assert.deepEqual(h.presence, [true])
+    assert.equal(h.live.sendPresence({ state: 'playing', release: 'pack_1' }), true)
+    assert.deepEqual(s.sent.at(-1), { type: 'presence', state: 'playing', release: 'pack_1' })
+})
+
+test('a refused beat or a dropped socket puts the heartbeat back on REST', async () => {
+    const h = presenceHarness()
+    h.live.start(); await flush()
+    let s = h.sockets[0]
+    s.open()
+    s.receive({ type: 'auth_ok', mcUuid: 'me', presence: true })
+    s.receive({ type: 'presence_error', message: 'nope' })
+    assert.deepEqual(h.presence, [true, false])
+    assert.equal(h.live.sendPresence({ state: 'idle' }), false)
+
+    h.c.fireTimeouts(); await flush()
+    h.c.fireTimeouts(); await flush()
+    s = h.sockets.at(-1)
+    s.open()
+    s.receive({ type: 'auth_ok', mcUuid: 'me', presence: true })
+    assert.deepEqual(h.presence, [true, false, true])
+    s.drop()
+    assert.deepEqual(h.presence, [true, false, true, false])
+    assert.equal(h.live.sendPresence({ state: 'idle' }), false)
+})
+
+test('stopping the channel ends socket presence', async () => {
+    const h = presenceHarness()
+    h.live.start(); await flush()
+    const s = h.sockets[0]
+    s.open()
+    s.receive({ type: 'auth_ok', mcUuid: 'me', presence: true })
+    h.live.stop()
+    assert.deepEqual(h.presence, [true, false])
+})

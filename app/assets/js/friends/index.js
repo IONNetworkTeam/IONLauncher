@@ -189,6 +189,8 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
 
     const presence = createPresence({
         put: p => api.putPresence(p).then(note),
+        // `live` is created next; a beat only goes out after start(), when it exists.
+        send: p => live.sendPresence(p),
         logger
     })
 
@@ -205,6 +207,7 @@ function init({ app, ipcMain, BrowserWindow, safeStorage, webAuth, web, appDir, 
         },
         onSnapshot: friends => broadcast('snapshot', { friends }),
         onStatus: up => setStatus({ live: up }),
+        onPresence: () => presence.channelChanged(),
         logger
     })
 
