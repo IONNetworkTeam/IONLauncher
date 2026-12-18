@@ -57,14 +57,32 @@ const PROFILE = (uid, version, type = 'labymod') => ({ uid, name: `${version} pr
 test('finds Laby Launcher profiles in its data folder', async () => {
     const where = { home: root, env: {}, platform: 'linux' }
     assert.equal(await Laby.findLabyMod(where), null)
-    const dataDir = await labyData([PROFILE('a-1', '1.8.9'), PROFILE('b-2', 'latest-release'), PROFILE('c-3', '1.21.1', 'vanilla'), { uid: '../evil', type: 'labymod' }])
+    const dataDir = await labyData([{ ...PROFILE('a-1', '1.8.9'), shareAddons: false }, PROFILE('b-2', 'latest-release'), PROFILE('c-3', '1.21.1', 'vanilla'), { uid: '../evil', type: 'labymod' }])
     assert.deepEqual(await Laby.findLabyMod(where), {
         dataDir,
         instances: [
             { id: 'a-1', name: '1.8.9 profile', minecraftVersion: '1.8.9', addonsDir: path.join(dataDir, 'instances', 'a-1', 'addons') },
-            { id: 'b-2', name: 'latest-release profile', minecraftVersion: 'latest-release', addonsDir: path.join(dataDir, 'instances', 'b-2', 'addons') }
+            { id: 'b-2', name: 'latest-release profile', minecraftVersion: 'latest-release', addonsDir: path.join(root, '.minecraft', 'labymod-neo', 'addons') }
         ]
     })
+})
+
+test('profiles that share addons read them from the game folder\'s labymod-neo', async () => {
+    const dataDir = await labyData([
+        PROFILE('a-1', '1.8.9'),
+        { ...PROFILE('b-2', '1.8.9'), separateGameDirectory: true, gameDirectory: path.join(root, 'own') },
+        { ...PROFILE('c-3', '1.21.1'), addonsInInstanceDir: true },
+        { ...PROFILE('d-4', '1.21.1'), separateGameDirectory: true, shareAddons: false }
+    ])
+    const dirs = async where => (await Laby.findLabyMod(where)).instances.map(i => i.addonsDir)
+    assert.deepEqual(await dirs({ home: root, env: {}, platform: 'linux' }), [
+        path.join(root, '.minecraft', 'labymod-neo', 'addons'),
+        path.join(root, 'own', 'labymod-neo', 'addons'),
+        path.join(dataDir, 'instances', 'c-3', 'addons'),
+        path.join(root, '.minecraft', 'labymod-neo', 'addons')
+    ])
+    await fs.outputJson(path.join(dataDir, 'launcher-config.json'), { gameDirectory: path.join(root, 'games') })
+    assert.equal((await dirs({ home: root, env: {}, platform: 'linux' }))[0], path.join(root, 'games', 'labymod-neo', 'addons'))
 })
 
 test('falls back to the shared labymod-neo folder of older setups', async () => {

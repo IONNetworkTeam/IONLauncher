@@ -6,7 +6,8 @@
  * involved.
  *
  * Laby Launcher keeps a data folder with `instances.json` (the player's profiles) and one folder
- * per profile, `instances/<uid>/addons`. The addon goes into every LabyMod profile whose Minecraft
+ * per profile. Profiles share `<.minecraft>/labymod-neo/addons` by default; only those with addon
+ * sharing switched off use `instances/<uid>/addons` (see addonsDirOf). The addon goes into every LabyMod profile whose Minecraft
  * version it supports (its `addon.json` says which). Older setups without Laby Launcher's data
  * folder use one shared `<.minecraft>/labymod-neo/addons`, which is used as a fallback.
  *
@@ -54,12 +55,38 @@ function labyDataCandidates(home = os.homedir(), env = process.env, platform = p
     }
 }
 
+/** Minecraft's default game folder, which Laby Launcher uses unless told otherwise. */
+function defaultGameDir(home, env, platform){
+    switch(platform){
+        case 'win32':
+            return path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), '.minecraft')
+        case 'darwin':
+            return path.join(home, 'Library', 'Application Support', 'minecraft')
+        default:
+            return path.join(home, '.minecraft')
+    }
+}
+
+/**
+ * Where LabyMod reads a profile's addons, as Laby Launcher decides it: a profile that doesn't
+ * share addons (and has no folder of its own) keeps them in `instances/<uid>/addons`; every other
+ * one reads `<game folder>/labymod-neo/addons`. Addon sharing is on unless switched off, so that
+ * shared folder is the usual case.
+ */
+function addonsDirOf(instance, dataDir, gameDir){
+    const ownAddons = instance.addonsInInstanceDir === true
+        || (!instance.separateGameDirectory && instance.shareAddons === false)
+    if(ownAddons) return path.join(dataDir, 'instances', instance.uid, 'addons')
+    const dir = typeof instance.gameDirectory === 'string' && instance.gameDirectory !== '' ? instance.gameDirectory : gameDir
+    return path.join(dir, 'labymod-neo', 'addons')
+}
+
 /**
  * The LabyMod profiles of a Laby Launcher data folder, or null when it isn't one.
  *
  * @returns {Promise<{id: string, name: string, minecraftVersion: string|null, addonsDir: string}[]|null>}
  */
-async function readInstances(dataDir){
+async function readInstances(dataDir, { home = os.homedir(), env = process.env, platform = process.platform } = {}){
     let index
     try {
         index = JSON.parse(await fs.readFile(path.join(dataDir, 'instances.json'), 'utf8'))
@@ -67,13 +94,20 @@ async function readInstances(dataDir){
         return null
     }
     if(!Array.isArray(index?.instances)) return null
+    let gameDir = defaultGameDir(home, env, platform)
+    try {
+        const config = JSON.parse(await fs.readFile(path.join(dataDir, 'launcher-config.json'), 'utf8'))
+        if(typeof config?.gameDirectory === 'string' && config.gameDirectory !== '') gameDir = config.gameDirectory
+    } catch {
+        // No launcher config: Laby Launcher uses the default folder too.
+    }
     return index.instances
         .filter(i => i?.type === 'labymod' && typeof i.uid === 'string' && /^[A-Za-z0-9-]+$/.test(i.uid))
         .map(i => ({
             id: i.uid,
             name: typeof i.name === 'string' ? i.name : i.uid,
             minecraftVersion: (i.components || []).find(c => c?.uid === 'net.minecraft')?.version ?? null,
-            addonsDir: path.join(dataDir, 'instances', i.uid, 'addons')
+            addonsDir: addonsDirOf(i, dataDir, gameDir)
         }))
 }
 
@@ -86,7 +120,7 @@ async function readInstances(dataDir){
  */
 async function findLabyMod({ home = os.homedir(), env = process.env, platform = process.platform } = {}){
     for(const dataDir of labyDataCandidates(home, env, platform)){
-        const instances = await readInstances(dataDir)
+        const instances = await readInstances(dataDir, { home, env, platform })
         if(instances != null) return { dataDir, instances }
     }
     for(const minecraftDir of ExternalMC.vanillaCandidates(home)){
