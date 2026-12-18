@@ -9,6 +9,13 @@
  * modpacks are recognised and turned away with a reason, as are packs zipped inside an extra
  * folder, which Minecraft would not load.
  *
+ * A mod has to be one the release can load (modinfo.js reads its metadata): it must carry mod
+ * metadata for the release's loader (very old Forge releases excepted), accept the release's
+ * Minecraft version, not be server-only, and find every mod it requires, in the release, among the
+ * instance's enabled mods, bundled in a jar, or in the same drop. A server plugin (ViaVersion and
+ * its add-ons ship as plugins that double as library mods for ViaFabric) is turned away unless
+ * what it needs is there. A mod missing one requirement would stop the game from starting.
+ *
  * Nothing twice, as in the mod browser (contentinstall.js): a file the instance already has (same
  * SHA-1) is skipped, and so is a mod the release itself ships, matched by hash, by the mod id
  * inside the jar, or by the release mod's maven artifact id. A dropped mod whose mod id matches
@@ -21,6 +28,7 @@ const fs   = require('fs-extra')
 const path = require('path')
 
 const ContentInstall = require('./contentinstall')
+const ModInfo = require('./modinfo')
 const { KINDS } = require('./modrinthsource')
 
 const MOD_META = ['fabric.mod.json', 'quilt.mod.json', 'META-INF/mods.toml', 'META-INF/neoforge.mods.toml', 'mcmod.info', 'litemod.json']
@@ -149,7 +157,42 @@ async function classify(file){
     } catch {
         return { kind: null, isDir: false, reason: 'unreadable' }
     }
-    return { ...classifyEntries(entries, ext === '.jar'), isDir: false }
+    const res = { ...classifyEntries(entries, ext === '.jar'), isDir: false }
+    if(res.kind !== 'mod') return res
+    const info = await infoOf(file)
+    // A plugin for Bukkit, Velocity and the like, with nothing in it a mod loader reads.
+    if(!info.hasMeta && info.plugin) return { kind: null, isDir: false, reason: 'plugin' }
+    return { ...res, loaders: info.loaders, info }
+}
+
+const infoCache = new Map()
+
+/** readModInfo, remembered by path, size and modification time. */
+async function infoOf(file){
+    let stamp = null
+    try {
+        const st = await fs.stat(file)
+        stamp = `${st.size}:${st.mtimeMs}`
+    } catch {
+        return ModInfo.readModInfo(Buffer.alloc(0))
+    }
+    const hit = infoCache.get(file)
+    if(hit != null && hit.stamp === stamp) return hit.info
+    const info = ModInfo.readModInfo(file)
+    infoCache.set(file, { stamp, info })
+    return info
+}
+
+/** Fabric API's own modules ("fabric-networking-api-v1", "fabric-api-base"), which it bundles. */
+function isFabricApiModule(id){
+    return id === 'fabric' || id === 'fabric-api' || id === 'fabric-api-base' || /^fabric-[a-z0-9-]+-v\d+$/.test(id)
+}
+
+/** Whether Minecraft is older than 1.13, when Forge mods didn't have to carry metadata. */
+function legacyForge(target){
+    if(target.loader !== 'forge') return false
+    const v = ModInfo.parseVersion(target.mcVersion)
+    return v != null && (v.nums[0] < 1 || (v.nums[0] === 1 && (v.nums[1] ?? 0) < 13))
 }
 
 /**
@@ -164,23 +207,31 @@ async function classify(file){
  * @param {ContentInstall.HashCache} [opts.hashes]
  * @returns {Promise<Object[]>} One entry per path: { path, name, kind, isDir, action, reason?,
  * loaders?, dest?, replaces: string[] }. action is 'install', 'replace' or 'skip'; reason says why
- * a file is skipped ('installed', 'provided', 'noLoader', 'wrongLoader', 'datapack', 'modpack',
- * 'nested', 'unknown', 'unsupported', 'unreadable', 'duplicate').
+ * a file is skipped ('installed', 'provided', 'noLoader', 'wrongLoader', 'notAMod', 'plugin',
+ * 'serverOnly', 'wrongVersion', 'missingDeps', 'datapack', 'modpack', 'nested', 'unknown',
+ * 'unsupported', 'unreadable', 'duplicate'). wrongVersion entries carry `wants` (the mod's
+ * Minecraft requirement); missingDeps entries carry `missing` (mod ids) and `plugin`.
  */
 async function planDrop(paths, { instanceDir, target, releaseFiles = [], releaseIds = [], hashes = new ContentInstall.HashCache() }){
     const plan = []
     const seen = new Set()
     const own = {}
     let release = null
+    const norm = ContentInstall.normalizeId
 
     const ownOf = async kind => {
         if(own[kind] == null){
             const files = await ContentInstall.listInstanceFiles(instanceDir, kind, target.mcVersion)
-            own[kind] = await Promise.all(files.map(async f => ({
-                file: f,
-                sha1: await hashes.sha1(f).catch(() => null),
-                ids: kind === 'mod' ? ContentInstall.readModIds(f).map(ContentInstall.normalizeId) : []
-            })))
+            own[kind] = await Promise.all(files.map(async f => {
+                const info = kind === 'mod' ? await infoOf(f) : null
+                return {
+                    file: f,
+                    sha1: await hashes.sha1(f).catch(() => null),
+                    ids: info ? info.ids.map(norm) : [],
+                    provides: info ? info.provides.map(norm) : [],
+                    enabled: !/\.disabled$/i.test(f)
+                }
+            }))
         }
         return own[kind]
     }
@@ -188,16 +239,17 @@ async function planDrop(paths, { instanceDir, target, releaseFiles = [], release
         if(release == null){
             const present = (await Promise.all(releaseFiles.map(async f => (await fs.pathExists(f)) ? f : null))).filter(Boolean)
             const shas = new Set()
-            const ids = new Set(releaseIds.map(ContentInstall.normalizeId))
+            const ids = new Set(releaseIds.map(norm))
             for(const f of present){
                 const sha = await hashes.sha1(f).catch(() => null)
                 if(sha) shas.add(sha)
-                for(const id of ContentInstall.readModIds(f)) ids.add(ContentInstall.normalizeId(id))
+                for(const id of (await infoOf(f)).provides) ids.add(norm(id))
             }
             release = { shas, ids }
         }
         return release
     }
+    const skip = (entry, reason, extra = {}) => Object.assign(entry, { action: 'skip', reason, replaces: [] }, extra)
 
     for(const p of paths){
         const name = path.basename(p)
@@ -225,20 +277,39 @@ async function planDrop(paths, { instanceDir, target, releaseFiles = [], release
             continue
         }
 
+        const info = what.info
         if(what.kind === 'mod'){
             entry.loaders = what.loaders
+            entry.info = info
             if(target.loader == null){
                 entry.reason = 'noLoader'
+                continue
+            }
+            // A .jar with nothing a loader reads is a library or a program, not a mod; only Forge
+            // before 1.13 loaded such jars. .litemod files are LiteLoader's own.
+            if(info != null && !info.hasMeta && !legacyForge(target)){
+                entry.reason = 'notAMod'
                 continue
             }
             if(!loaderFits(what.loaders, target.loader)){
                 entry.reason = 'wrongLoader'
                 continue
             }
+            if(target.loader === 'fabric' && info?.environment === 'server'){
+                entry.reason = 'serverOnly'
+                continue
+            }
+            // Forge before 1.13 reads only mcmod.info; a mods.toml in the same jar is for newer
+            // Minecraft versions and says nothing about this one.
+            if(info != null && !legacyForge(target) && !ModInfo.acceptsMinecraft(info, target.mcVersion, target.loader)){
+                entry.reason = 'wrongVersion'
+                entry.wants = ModInfo.describeMinecraft(info, target.loader)
+                continue
+            }
         }
 
         const sha = what.isDir ? null : await hashes.sha1(p).catch(() => null)
-        const ids = what.kind === 'mod' ? ContentInstall.readModIds(p).map(ContentInstall.normalizeId) : []
+        const ids = info ? info.ids.map(norm) : []
 
         if(what.kind === 'mod'){
             const rel = await releaseOf()
@@ -270,13 +341,42 @@ async function planDrop(paths, { instanceDir, target, releaseFiles = [], release
         if(entry.action === 'skip' || entry.dest == null) continue
         const key = entry.dest
         if(claimed.has(key)){
-            entry.action = 'skip'
-            entry.reason = 'duplicate'
-            entry.replaces = []
+            skip(entry, 'duplicate')
         } else {
             claimed.set(key, entry)
         }
     }
+
+    // Every mod going in must find what it requires once the drop is done: in the release, among
+    // the instance's enabled mods that stay, built into the loader, or in another mod going in.
+    // Turning one away can leave another without its requirement, so repeat until nothing changes.
+    const mods = legacyForge(target) ? [] : plan.filter(e => e.kind === 'mod' && e.action !== 'skip' && e.info != null)
+    if(mods.length > 0){
+        const rel = await releaseOf()
+        const replaced = new Set(mods.flatMap(e => e.replaces.map(r => path.resolve(r))))
+        const base = new Set([...rel.ids, ...(ModInfo.BUILT_IN[target.loader] ?? []).map(norm)])
+        for(const e of await ownOf('mod')){
+            if(e.enabled && !replaced.has(path.resolve(e.file))) for(const id of e.provides) base.add(id)
+        }
+        let changed = true
+        while(changed){
+            changed = false
+            const available = new Set(base)
+            for(const e of mods) if(e.action !== 'skip') for(const id of e.info.provides) available.add(norm(id))
+            const fabricApi = available.has(norm('fabric-api')) || available.has(norm('fabric'))
+            for(const e of mods){
+                if(e.action === 'skip') continue
+                const missing = ModInfo.requirementsFor(e.info, target.loader).requires
+                    .map(r => r.id)
+                    .filter(id => !available.has(norm(id)) && !(fabricApi && isFabricApiModule(id)))
+                if(missing.length > 0){
+                    skip(e, 'missingDeps', { missing: [...new Set(missing)], plugin: e.info.plugin })
+                    changed = true
+                }
+            }
+        }
+    }
+    for(const e of plan) delete e.info
     return plan
 }
 

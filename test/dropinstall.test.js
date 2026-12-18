@@ -155,3 +155,87 @@ test('a file dropped from the instance folder itself is left alone', async () =>
     assert.equal(p.action, 'skip')
     assert.equal(p.reason, 'installed')
 })
+
+/* Is it really a mod for this release? */
+
+const fabricJar = (file, meta, extra = {}) => zip(file, { 'fabric.mod.json': JSON.stringify(meta), 'a.class': 'x', ...extra })
+
+test('a server plugin that only works with ViaFabric is turned away', async () => {
+    const via = fabricJar(path.join(drops, 'ViaVersion-5.7.2.jar'), { id: 'viaversion', depends: { viafabric: '>=0.4.14' } },
+        { 'plugin.yml': 'name: ViaVersion', 'velocity-plugin.json': '{}' })
+    const [p] = await DI.planDrop([via], { instanceDir: inst, target: FABRIC })
+    assert.equal(p.action, 'skip')
+    assert.equal(p.reason, 'missingDeps')
+    assert.deepEqual(p.missing, ['viafabric'])
+    assert.equal(p.plugin, true)
+
+    // With ViaFabric dropped alongside, both go in.
+    const viafabric = fabricJar(path.join(drops, 'viafabric.jar'), { id: 'viafabric', depends: { fabricloader: '*', 'fabric-api': '*' } })
+    const plan = await DI.planDrop([via, viafabric], { instanceDir: inst, target: FABRIC, releaseIds: ['fabric-api'] })
+    assert.deepEqual(plan.map(e => e.action), ['install', 'install'])
+})
+
+test('a plain server plugin is not a mod', async () => {
+    const plugin = zip(path.join(drops, 'EssentialsX.jar'), { 'plugin.yml': 'name: Essentials', 'com/x/A.class': 'x' })
+    const [p] = await DI.planDrop([plugin], { instanceDir: inst, target: FABRIC })
+    assert.equal(p.reason, 'plugin')
+})
+
+test('a jar without mod metadata is not a mod, except on old Forge', async () => {
+    const lib = zip(path.join(drops, 'gson.jar'), { 'com/google/gson/Gson.class': 'x' })
+    const [p] = await DI.planDrop([lib], { instanceDir: inst, target: FABRIC })
+    assert.equal(p.reason, 'notAMod')
+    const [old] = await DI.planDrop([lib], { instanceDir: inst, target: { mcVersion: '1.8.9', loader: 'forge' } })
+    assert.equal(old.action, 'install')
+})
+
+test('requirements are met by the release, the instance, bundled jars and Fabric API modules', async () => {
+    const needs = fabricJar(path.join(drops, 'needs.jar'), { id: 'needs', depends: { cloth_config: '*', 'fabric-networking-api-v1': '*', 'owo-lib': '*', minecraft: '~1.21' } })
+    // owo-lib in the instance, cloth-config bundled in a release jar, Fabric API by artifact id.
+    fabricJar(path.join(inst, 'mods', 'owo.jar'), { id: 'owo-lib' })
+    const inner = new AdmZip(); inner.addFile('fabric.mod.json', Buffer.from(JSON.stringify({ id: 'cloth-config' })))
+    const rel = zip(path.join(root, 'common', 'rei.jar'), { 'fabric.mod.json': JSON.stringify({ id: 'rei' }), 'META-INF/jars/cloth.jar': inner.toBuffer() })
+    const [p] = await DI.planDrop([needs], { instanceDir: inst, target: FABRIC, releaseFiles: [rel], releaseIds: ['fabric-api'] })
+    assert.equal(p.action, 'install', p.reason)
+
+    // A disabled instance mod doesn't count.
+    await fs.move(path.join(inst, 'mods', 'owo.jar'), path.join(inst, 'mods', 'owo.jar.disabled'))
+    const [q] = await DI.planDrop([needs], { instanceDir: inst, target: FABRIC, releaseFiles: [rel], releaseIds: ['fabric-api'] })
+    assert.equal(q.reason, 'missingDeps')
+    assert.deepEqual(q.missing, ['owo-lib'])
+})
+
+test('a mod whose requirement is turned away is turned away too', async () => {
+    const a = fabricJar(path.join(drops, 'a.jar'), { id: 'a', depends: { b: '*' } })
+    const b = fabricJar(path.join(drops, 'b.jar'), { id: 'b', depends: { c: '*' } })
+    const plan = await DI.planDrop([a, b], { instanceDir: inst, target: FABRIC })
+    assert.deepEqual(plan.map(e => [e.action, e.reason, e.missing]), [['skip', 'missingDeps', ['b']], ['skip', 'missingDeps', ['c']]])
+})
+
+test('wrong Minecraft version and server-only mods are turned away', async () => {
+    const old = fabricJar(path.join(drops, 'old.jar'), { id: 'old', depends: { minecraft: '>=1.20 <1.21' } })
+    const [p] = await DI.planDrop([old], { instanceDir: inst, target: FABRIC })
+    assert.equal(p.reason, 'wrongVersion')
+    assert.equal(p.wants, '>=1.20 <1.21')
+    const server = fabricJar(path.join(drops, 'server.jar'), { id: 'srv', environment: 'server' })
+    const [q] = await DI.planDrop([server], { instanceDir: inst, target: FABRIC })
+    assert.equal(q.reason, 'serverOnly')
+})
+
+test('a multi-loader jar is judged by the metadata of the release loader', async () => {
+    const multi = zip(path.join(drops, 'multi.jar'), {
+        'fabric.mod.json': JSON.stringify({ id: 'multi', depends: { minecraft: '>=1.21' } }),
+        'META-INF/neoforge.mods.toml': '[[mods]]\nmodId="multi"\n[[dependencies.multi]]\nmodId="neoforge"\ntype="required"\n'
+    })
+    const [p] = await DI.planDrop([multi], { instanceDir: inst, target: FABRIC })
+    assert.equal(p.action, 'install', p.reason)
+})
+
+test('Forge before 1.13 ignores the mods.toml a multi-version jar carries', async () => {
+    const ec = zip(path.join(drops, 'entityculling-forge-mc1.8.9.jar'), {
+        'mcmod.info': '[{"modid":"entityculling","mcversion":"1.8.9"}]',
+        'META-INF/mods.toml': '[[mods]]\nmodId="entityculling"\n[[dependencies.entityculling]]\nmodId="minecraft"\nmandatory=true\nversionRange="[1.17.1,)"\n[[dependencies.entityculling]]\nmodId="architectury"\nmandatory=true\n'
+    })
+    const [p] = await DI.planDrop([ec], { instanceDir: inst, target: { mcVersion: '1.8.9', loader: 'forge' } })
+    assert.equal(p.action, 'install', p.reason)
+})

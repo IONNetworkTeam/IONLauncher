@@ -167,6 +167,12 @@ const DropTarget = (() => {
                 })
             case 'nested':
                 return Lang.queryJS('dropTarget.reason.nested', { kind: Lang.queryJS(`dropTarget.kindLower.${entry.nestedKind}`) })
+            case 'wrongVersion':
+                return Lang.queryJS('dropTarget.reason.wrongVersion', { wants: entry.wants, version: target.mcVersion })
+            case 'missingDeps':
+                return Lang.queryJS(entry.plugin ? 'dropTarget.reason.missingDepsPlugin' : 'dropTarget.reason.missingDeps', {
+                    list: new Intl.ListFormat(undefined, { type: 'conjunction' }).format(entry.missing)
+                })
             default:
                 return Lang.queryJS(`dropTarget.reason.${entry.reason ?? 'unknown'}`)
         }

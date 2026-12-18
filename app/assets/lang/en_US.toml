@@ -924,6 +924,12 @@ nested = "This {kind} is zipped inside an extra folder, so Minecraft won't find 
 unsupported = "Not a mod, resource pack or shader pack."
 unknown = "Couldn't tell what this is: no mod, resource pack or shader pack found inside."
 unreadable = "Couldn't read this file."
+notAMod = "This jar has no mod information for any mod loader, so Minecraft won't load it. It may be a library or a program."
+plugin = "This is a server plugin (for Paper, Spigot or Velocity), not a mod. Put it on a server instead."
+serverOnly = "This mod only runs on servers. Minecraft would skip it."
+wrongVersion = "Made for Minecraft {wants}, but this release runs {version}."
+missingDeps = "Needs {list}, which this release doesn't have. Minecraft wouldn't start without it."
+missingDepsPlugin = "This is a server plugin. It only works as a mod together with {list}, which this release doesn't have. Minecraft wouldn't start."
 
 [js.dropTarget.report]
 kicker = "ADDED BY DROP"
