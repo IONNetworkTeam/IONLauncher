@@ -25,7 +25,12 @@ const logger = LoggerUtil.getLogger('ProcessBuilder')
  */
 class ProcessBuilder {
 
-    constructor(distroServer, vanillaManifest, modManifest, authUser, launcherVersion){
+    /**
+     * @param {string} [javaExecutable] The Java to run (launch/javaruntime.js picks it). Defaults to
+     * the release's configured one.
+     */
+    constructor(distroServer, vanillaManifest, modManifest, authUser, launcherVersion, javaExecutable){
+        this.javaExecutable = javaExecutable ?? ConfigManager.getJavaExecutable(distroServer.rawServer.id)
         this.gameDir = path.join(ConfigManager.getInstanceDirectory(), distroServer.rawServer.id)
         this.commonDir = ConfigManager.getCommonDirectory()
         this.server = distroServer
@@ -51,8 +56,7 @@ class ProcessBuilder {
     build(){
         fs.ensureDirSync(this.gameDir)
         this.applyLaunchProfileOptions()
-        const tempNativePath = path.join(os.tmpdir(), ConfigManager.getTempNativeFolder(), crypto.pseudoRandomBytes(16).toString('hex'))
-        process.throwDeprecation = true
+        const tempNativePath = path.join(os.tmpdir(), ConfigManager.getTempNativeFolder(), crypto.randomBytes(16).toString('hex'))
         this.setupLiteLoader()
         logger.info('Using liteloader:', this.usingLiteLoader)
         this.usingFabricLoader = this.server.modules.some(mdl => mdl.rawModule.type === Type.Fabric)
@@ -76,13 +80,10 @@ class ProcessBuilder {
             args = args.concat(this.constructModList(modObj.fMods))
         }
 
-        // Hide access token
-        const loggableArgs = [...args]
-        loggableArgs[loggableArgs.findIndex(x => x === this.authUser.accessToken)] = '**********'
+        this.loggableArgs = ProcessBuilder.maskArgs(args, this.authUser.accessToken)
+        logger.info('Launch Arguments:', this.loggableArgs)
 
-        logger.info('Launch Arguments:', loggableArgs)
-
-        const child = child_process.spawn(ConfigManager.getJavaExecutable(this.server.rawServer.id), args, {
+        const child = child_process.spawn(this.javaExecutable, args, {
             cwd: this.gameDir,
             detached: ConfigManager.getLaunchDetached()
         })
@@ -113,6 +114,16 @@ class ProcessBuilder {
         })
 
         return child
+    }
+
+    /**
+     * The launch arguments with the access token hidden, for logs.
+     *
+     * @param {string[]} args
+     * @param {string} token
+     */
+    static maskArgs(args, token){
+        return args.map(a => token && a === token ? '**********' : a)
     }
 
     /**

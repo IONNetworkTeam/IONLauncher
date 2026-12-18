@@ -95,7 +95,7 @@ async function writeJsonAtomic(file, data){
 }
 
 /**
- * The copy of the index written for Helios' FullRepair child: manual mods without a local file
+ * The copy of the index the game files are checked against (launch/gamefiles.js): manual mods without a local file
  * are left out, so the child never tries to download their web page. The input is not mutated.
  */
 function pruneUnavailableManualModules(rawDistribution, serverId, unavailableIds){

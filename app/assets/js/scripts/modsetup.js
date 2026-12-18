@@ -4,9 +4,9 @@
  *  - GitHub mods: look up the newest release and rewrite the module so the newest jar is used.
  *  - Manual mods: make sure every enabled one is present, asking the player for the rest.
  *
- * Helios validates and downloads files in a forked child (FullRepair) that re-reads
- * distribution.json from disk, so the resolved distribution is written back to disk here,
- * before the child starts.
+ * The game files are checked in this process now (launch/gamefiles.js), so the index the check
+ * uses, with manual mods that are not in place left out, stays in memory. Nothing is written to
+ * distribution.json any more.
  */
 const IonMods                 = require('./assets/js/ionmods')
 const fsx                     = require('fs-extra')
@@ -19,13 +19,16 @@ const loggerModSetup = LoggerUtil.getLogger('ModSetup')
  *
  * @param {HeliosDistribution} distro The freshly refreshed distribution.
  * @param {string} serverId
- * @returns {Promise<HeliosDistribution|null>} The distribution to launch with (rebuilt when a
- * GitHub release changed a module), or null when the player cancelled the manual download step.
+ * @param {{ interactive?: boolean }} [opts] interactive (default): ask for missing manual mods.
+ *   A background prepare never opens a dialog; it skips them.
+ * @returns {Promise<{ distro: HeliosDistribution, filesDistro: HeliosDistribution }|null>} The
+ * distribution to launch with (rebuilt when a GitHub release changed a module) and the one to check
+ * files against, or null when the player cancelled the manual download step.
  */
-async function prepareIonModules(distro, serverId){
+async function prepareIonModules(distro, serverId, { interactive = true } = {}){
     const raw = distro.rawDistribution
     const rawServer = raw.servers.find(s => s.id === serverId)
-    if(rawServer == null) return distro
+    if(rawServer == null) return { distro, filesDistro: distro }
 
     let changed = false
     for(const mdl of rawServer.modules){
@@ -56,40 +59,21 @@ async function prepareIonModules(distro, serverId){
 
     const unavailable = await missingManualModules(serv)
     const enabledMissing = unavailable.filter(m => m.enabled).map(m => m.module)
-    if(enabledMissing.length > 0){
+    if(enabledMissing.length > 0 && interactive){
         loggerModSetup.info(`${enabledMissing.length} manual mod(s) missing, asking the player.`)
         const done = await showManualModsDialog(enabledMissing)
         if(!done) return null
     }
 
-    // Whatever is still missing is disabled; leave it out of the copy the child validates,
-    // otherwise it would try to download the mod's web page.
+    // Whatever is still missing is left out of the check, otherwise it would try to download the
+    // mod's web page.
     const stillMissing = []
     for(const { module } of unavailable){
         if(!await isModuleFilePresent(module)) stillMissing.push(module.rawModule.id)
     }
-    const forChild = IonMods.pruneUnavailableManualModules(raw, serverId, stillMissing)
-    const file = path.join(ConfigManager.getLauncherDirectory(), DistroAPI.isDevMode() ? 'distribution_dev.json' : 'distribution.json')
-    await IonMods.writeJsonAtomic(file, forChild)
-    // The pruned copy is only for the child; restoreDistributionOnDisk() puts the full index back
-    // once it has run, so a later offline start (or dev mode's read-back) still sees every module.
-    pendingRestore = stillMissing.length > 0 ? { file, raw } : null
-
-    return distro
-}
-
-let pendingRestore = null
-
-/** Undo the pruning done for Helios' child process. Safe to call when nothing is pending. */
-async function restoreDistributionOnDisk(){
-    const pending = pendingRestore
-    pendingRestore = null
-    if(pending == null) return
-    try {
-        await IonMods.writeJsonAtomic(pending.file, pending.raw)
-    } catch(err) {
-        loggerModSetup.warn('Could not restore the full distribution index on disk.', err)
-    }
+    if(stillMissing.length === 0) return { distro, filesDistro: distro }
+    const pruned = IonMods.pruneUnavailableManualModules(raw, serverId, stillMissing)
+    return { distro, filesDistro: new HeliosDistribution(pruned, ConfigManager.getCommonDirectory(), ConfigManager.getInstanceDirectory()) }
 }
 
 /** True when the module's file exists and matches its MD5 (or just exists, when the index has none). */
@@ -122,7 +106,7 @@ async function verifyGithubFile(mdl){
     return (await fsx.stat(p)).size === mdl.rawModule.artifact.size
 }
 
-/** Delete GitHub jars that don't match their release so FullRepair fetches them again. */
+/** Delete GitHub jars that don't match their release so the file check fetches them again. */
 async function removeStaleGithubFiles(serv){
     for(const mdl of serv.modules){
         if(!IonMods.isGithubModule(mdl.rawModule)) continue
@@ -134,7 +118,7 @@ async function removeStaleGithubFiles(serv){
 }
 
 /**
- * After FullRepair downloaded: GitHub jars that still don't match are corrupt. They are deleted
+ * After the game files were downloaded: GitHub jars that still don't match are corrupt. They are deleted
  * and their names returned so the launch can fail with a clear message.
  */
 async function findCorruptedGithubFiles(serv){

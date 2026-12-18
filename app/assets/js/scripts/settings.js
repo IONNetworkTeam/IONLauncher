@@ -142,7 +142,7 @@ async function initSettingsValues(){
                 if(v.type === 'number' || v.type === 'text'){
                     // Special Conditions
                     if(cVal === 'JavaExecutable'){
-                        v.value = gFn.apply(null, gFnOpts)
+                        v.value = gFn.apply(null, gFnOpts) ?? ''
                         await populateJavaExecDetails(v.value)
                     } else if (cVal === 'DataDirectory'){
                         v.value = gFn.apply(null, gFnOpts)
@@ -2060,21 +2060,44 @@ function populateMemoryStatus(){
 }
 
 /**
- * Validate the provided executable path and display the data on
- * the UI.
+ * Show which Java the release runs on. Empty means automatic: the launcher's own Java, installed on
+ * the first launch that needs it (launch/javaruntime.js). A path is the player's own pick and is
+ * checked against the release.
  * 
- * @param {string} execPath The executable path to populate against.
+ * @param {string} execPath The executable path, or '' for automatic.
  */
 async function populateJavaExecDetails(execPath){
     const server = (await DistroAPI.getDistribution()).getServerById(ConfigManager.getSelectedServer())
+    const auto = execPath == null || execPath === '' || execPath === 'null'
+    document.getElementById('settingsJavaExecAuto').hidden = auto
+
+    if(auto){
+        const major = server.effectiveJavaOptions.suggestedMajor
+        settingsJavaExecDetails.innerHTML = Lang.queryJS('settings.java.autoChecking')
+        let managed = null
+        try {
+            managed = await findManagedJava(ConfigManager.getDataDirectory(), server.effectiveJavaOptions.supported)
+        } catch {
+            // Shown as "installed on the next launch".
+        }
+        settingsJavaExecDetails.innerHTML = managed != null
+            ? Lang.queryJS('settings.java.autoInstalled', { version: managed.semverStr, vendor: escapeHtml(managed.vendor) })
+            : Lang.queryJS('settings.java.autoMissing', { major })
+        return
+    }
 
     const details = await validateSelectedJvm(ensureJavaDirIsRoot(execPath), server.effectiveJavaOptions.supported)
 
     if(details != null) {
-        settingsJavaExecDetails.innerHTML = Lang.queryJS('settings.java.selectedJava', { version: details.semverStr, vendor: details.vendor })
+        settingsJavaExecDetails.innerHTML = Lang.queryJS('settings.java.selectedJava', { version: details.semverStr, vendor: escapeHtml(details.vendor) })
     } else {
-        settingsJavaExecDetails.innerHTML = Lang.queryJS('settings.java.invalidSelection')
+        settingsJavaExecDetails.innerHTML = Lang.queryJS('settings.java.invalidSelection', { major: server.effectiveJavaOptions.suggestedMajor })
     }
+}
+
+document.getElementById('settingsJavaExecAuto').onclick = async () => {
+    settingsJavaExecVal.value = ''
+    await populateJavaExecDetails('')
 }
 
 function populateJavaReqDesc(server) {
@@ -2120,6 +2143,131 @@ async function prepareJavaTab(){
     populateMemoryStatus()
     populateJavaReqDesc(server)
     populateJvmOptsLink(server)
+    followGameForRepair()
+    renderRepairButton()
+    await populateGameLogs(server)
+}
+
+/* Troubleshooting: repair and game logs */
+
+const GameLogs = require('./assets/js/launch/gamelog')
+const settingsRepairButton = document.getElementById('settingsRepairButton')
+let repairRunning = false
+
+/** The repair button follows a running repair; landing.js does the work, on the Play button too. */
+function renderRepairButton(status){
+    const busy = !GameState.canSwitch()
+    if(status == null){
+        settingsRepairButton.textContent = Lang.queryJS('settings.troubleshoot.repair')
+        settingsRepairButton.disabled = busy
+        return
+    }
+    switch(status.step){
+        case 'checking':
+            settingsRepairButton.textContent = Lang.queryJS('settings.troubleshoot.checking', { percent: Math.floor(status.percent ?? 0) })
+            break
+        case 'downloading':
+            settingsRepairButton.textContent = Lang.queryJS('settings.troubleshoot.fixing', { percent: Math.floor(status.percent ?? 0) })
+            break
+        case 'repaired':
+            settingsRepairButton.textContent = status.fixed > 0
+                ? Lang.queryJS('settings.troubleshoot.fixed', { count: status.fixed })
+                : Lang.queryJS('settings.troubleshoot.allGood')
+            setTimeout(() => { if(!repairRunning) renderRepairButton() }, 4000)
+            return
+        case 'cancelled':
+        case 'failed':
+            renderRepairButton()
+            return
+        default:
+            settingsRepairButton.textContent = Lang.queryJS('settings.troubleshoot.preparing')
+    }
+    settingsRepairButton.disabled = true
+}
+
+settingsRepairButton.onclick = async () => {
+    if(!GameState.canSwitch()) return
+    // Saved first, so the repair uses the Java and memory shown here.
+    fullSettingsSave()
+    repairRunning = true
+    const follow = status => renderRepairButton(status)
+    launchStatusListeners.add(follow)
+    try {
+        await launchSelected({ repair: true })
+    } finally {
+        launchStatusListeners.delete(follow)
+        repairRunning = false
+        populateGameLogs().catch(() => {})
+    }
+}
+
+// settings.js loads before landing.js (GameState), so the button starts following the game once
+// the Java tab is first prepared.
+let repairFollowsGame = false
+function followGameForRepair(){
+    if(repairFollowsGame) return
+    repairFollowsGame = true
+    GameState.subscribe(() => { if(!repairRunning) renderRepairButton() })
+}
+
+function gameLogsRoot(){
+    return path.join(ConfigManager.getLauncherDirectory(), 'logs', 'game')
+}
+
+document.getElementById('settingsGameLogsFolder').onclick = async () => {
+    const dir = path.join(gameLogsRoot(), GameLogs.safeName(ConfigManager.getSelectedServer()))
+    await fsx.ensureDir(dir).catch(() => {})
+    shell.openPath(dir)
+}
+
+/** The last sessions of the release, newest first, each with open and upload. */
+async function populateGameLogs(server){
+    const content = document.getElementById('settingsGameLogs')
+    const serverId = server?.rawServer.id ?? ConfigManager.getSelectedServer()
+    const sessions = (await GameLogs.listSessions(gameLogsRoot(), serverId)).slice(0, 6)
+    if(sessions.length === 0){
+        content.innerHTML = `<div class="ws-logs-empty">${Lang.queryJS('settings.troubleshoot.noLogs')}</div>`
+        return
+    }
+    const live = GameState.releaseId === serverId && GameState.state !== 'idle'
+    content.innerHTML = sessions.map((s, i) => {
+        const when = new Date(s.startedAt)
+        const running = s.endedAt == null && i === 0 && live
+        const state = running ? 'live' : GameLogs.sessionFailed(s) ? 'bad' : ''
+        const label = running ? 'running'
+            : s.endedAt == null ? 'unknown'
+                : s.forced ? 'forced'
+                    : GameLogs.sessionFailed(s) ? 'crashed' : 'closed'
+        const length = s.endedAt != null ? LaunchFormat.duration(s.endedAt - s.startedAt) : '–'
+        return `<div class="ws-logrow" data-log="${escapeHtml(s.file)}">
+            <div class="ws-logrow-main">
+                <span class="ws-logrow-when">${escapeHtml(when.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))}</span>
+                <span class="ws-logrow-meta">${escapeHtml(length)} · ${escapeHtml(LaunchFormat.bytes(s.size))}</span>
+            </div>
+            <span class="dlg-pill" ${state ? `data-state="${state}"` : ''}>${Lang.queryJS(`settings.troubleshoot.state.${label}`)}</span>
+            <button class="settingsSyncLink" data-act="open">${Lang.queryJS('settings.troubleshoot.open')}</button>
+            <button class="settingsSyncLink" data-act="upload" title="${escapeHtml(Lang.queryJS('landing.crash.uploadNote'))}">${Lang.queryJS('settings.troubleshoot.upload')}</button>
+        </div>`
+    }).join('')
+    for(const row of content.querySelectorAll('[data-log]')){
+        const file = row.getAttribute('data-log')
+        row.querySelector('[data-act="open"]').onclick = () => shell.openPath(file)
+        const up = row.querySelector('[data-act="upload"]')
+        up.onclick = async () => {
+            up.disabled = true
+            up.textContent = Lang.queryJS('landing.crash.uploading')
+            try {
+                const url = await GameLogs.uploadLog(await fsx.readFile(file, 'utf8'))
+                require('electron').clipboard.writeText(url)
+                up.textContent = Lang.queryJS('landing.crash.uploaded')
+                row.querySelector('.ws-logrow-meta').innerHTML = `<a href="#">${escapeHtml(url)}</a>`
+                row.querySelector('.ws-logrow-meta a').onclick = e => { e.preventDefault(); shell.openExternal(url) }
+            } catch(err) {
+                up.textContent = Lang.queryJS('landing.crash.uploadFailed')
+                setTimeout(() => { up.textContent = Lang.queryJS('settings.troubleshoot.upload'); up.disabled = false }, 2500)
+            }
+        }
+    }
 }
 
 /**

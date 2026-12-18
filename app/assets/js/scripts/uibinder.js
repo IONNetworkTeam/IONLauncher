@@ -86,6 +86,9 @@ function syncFrameControls(){
 }
 
 async function showMainUI(data){
+    // Get the selected release ready while the player looks around (landing.js). Both startup
+    // paths (index before or after the page) end here, once every script has loaded.
+    BackgroundPrepare.schedule(8000)
 
     if(!isDev){
         loggerAutoUpdater.info('Initializing..')
