@@ -27,6 +27,8 @@ const DEV_ID = `${APP_ID}.Dev`
 /** Marks an entry this module wrote; one without it was installed by the user or a tool. */
 const MARKER = 'X-ION-Launcher-Managed'
 const ICON_SIZE = 256
+/** The website's "Open in game" links (deeplink.js PROTOCOL). */
+const SCHEME = 'ionlauncher'
 
 /**
  * Escape a value for a desktop entry's string fields (the spec's \s \n \t \r \\).
@@ -92,12 +94,14 @@ function buildEntry({ id, exec, tryExec, icon, name, comment, hidden = false }){
         'Type=Application',
         `Name=${escapeValue(name)}`,
         `Comment=${escapeValue(comment)}`,
-        `Exec=${exec.map(execArg).join(' ')}`,
+        // %u: the desktop hands an ionlauncher:// link to the launcher as its last argument (deeplink.js).
+        `Exec=${exec.map(execArg).join(' ')} %u`,
         `TryExec=${escapeValue(tryExec)}`,
         `Icon=${escapeValue(icon)}`,
         'Terminal=false',
         'Categories=Game;',
         'Keywords=minecraft;modpack;launcher;',
+        `MimeType=x-scheme-handler/${SCHEME};`,
         `StartupWMClass=${id}`,
         ...(hidden ? ['NoDisplay=true'] : []),
         `${MARKER}=true`,

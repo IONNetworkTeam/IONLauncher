@@ -13,6 +13,13 @@ files:
 extraResources:
   - 'libraries'
 
+# The website's Open in game links (app/assets/js/deeplink.js). macOS reads them from Info.plist;
+# Windows and Linux are registered at runtime (setAsDefaultProtocolClient, the desktop entry).
+protocols:
+  - name: 'ION Launcher'
+    schemes:
+      - 'ionlauncher'
+
 # Windows Configuration
 win: 
   target: 
@@ -55,6 +62,7 @@ linux:
       Name: 'ION Launcher'
       Comment: 'Play the ION Network modpacks'
       Keywords: 'minecraft;modpack;launcher;'
+      MimeType: 'x-scheme-handler/ionlauncher;'
 
 
 directories:

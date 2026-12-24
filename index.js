@@ -18,6 +18,63 @@ const MinecraftLink                     = require('./app/assets/js/mclink')
 const Friends                           = require('./app/assets/js/friends')
 const { createWallStore }               = require('./app/assets/js/wallstore')
 const DesktopEntry                      = require('./app/assets/js/desktopentry')
+const DeepLink                          = require('./app/assets/js/deeplink')
+
+/*
+ * ionlauncher:// links (deeplink.js, docs/deep-links.md). One launcher at a time: a second start,
+ * which is how Windows and Linux deliver a link to a running launcher, hands its command line to
+ * the first and quits. macOS delivers links through open-url instead.
+ */
+if(!app.requestSingleInstanceLock()){
+    // Exit, not quit: the link has been handed over, and nothing below may open a second window.
+    app.exit(0)
+}
+/** A link that arrived before the Play view could take it. */
+let pendingLink = DeepLink.parseLink(DeepLink.linkFromArgv(process.argv))
+function receiveLink(raw){
+    const request = DeepLink.parseLink(raw)
+    if(!request) return
+    if(win){
+        if(win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+    }
+    pendingLink = request
+    // The Play view asks for it on load (deeplink:take); one that is already up hears it now.
+    if(win && !win.isDestroyed()) win.webContents.send('deeplink:arrived')
+}
+app.on('second-instance', (_e, argv) => {
+    const raw = DeepLink.linkFromArgv(argv)
+    if(raw) receiveLink(raw)
+    else if(win){
+        if(win.isMinimized()) win.restore()
+        win.focus()
+    }
+})
+app.on('will-finish-launching', () => {
+    app.on('open-url', (e, raw) => {
+        e.preventDefault()
+        receiveLink(raw)
+    })
+})
+ipcMain.handle('deeplink:take', () => {
+    const request = pendingLink
+    pendingLink = null
+    return request
+})
+// Registered only by an installed launcher: a development run must not take the links from it.
+// Linux reads the scheme from the desktop entry (desktopentry.js), set as the default here.
+app.on('ready', () => {
+    if(!app.isPackaged) return
+    // After the other ready handlers, so the desktop entry it names exists on a first start.
+    setTimeout(() => {
+        try {
+            if(!app.isDefaultProtocolClient(DeepLink.PROTOCOL)) app.setAsDefaultProtocolClient(DeepLink.PROTOCOL)
+        } catch(err) {
+            LoggerUtil.getLogger('DeepLink').warn('Could not register the ionlauncher:// links.', err)
+        }
+    }, 0)
+})
 
 // A development run names its windows apart from an installed launcher (desktopentry.js).
 if(process.platform === 'linux' && !app.isPackaged) app.setDesktopName(`${DesktopEntry.DEV_ID}.desktop`)

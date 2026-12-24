@@ -1261,3 +1261,9 @@ roleLeader = "Leader"
 roleOfficer = "Officer"
 addFriend = "Add friend"
 requested = "Requested"
+
+[js.deepLink]
+starting = "Starting the game: your world opens when you arrive on the network."
+gameRunning = "The game is already running. Close it, then press Open in game on the website again."
+otherAccount = "This world was opened for a Minecraft account the launcher is not signed in with. Add that account, then try again."
+failed = "Could not start the game for this world."

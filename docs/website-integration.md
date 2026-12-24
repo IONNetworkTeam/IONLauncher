@@ -212,3 +212,9 @@ A site behind HTTP basic authentication cannot serve these routes to the launche
 `Authorization` carries either the site password or the bearer, and the launcher sends the bearer.
 The gate has to let `/api/launcher/friends/*` through (the routes check the bearer themselves) or
 read the password from somewhere else.
+
+## Links from a browser
+
+Outside the launcher, a page can start it with an `ionlauncher://` link. The only route today is the
+build world's "Open in game" (`ionlauncher://build/open?map=<uuid>&player=<uuid>`); the link grants
+nothing by itself. See [deep-links.md](deep-links.md).

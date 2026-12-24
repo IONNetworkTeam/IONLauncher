@@ -27,9 +27,11 @@ test('the entry starts the AppImage and names the window class', () => {
     const text = buildEntry({ id: APP_ID, exec: [appImage], tryExec: appImage, icon: APP_ID, name: 'ION Launcher', comment: 'c' })
     assert.match(text, /^\[Desktop Entry\]\n/)
     // Quoted, with " and $ escaped for Exec, then backslashes doubled as a string value.
-    assert.ok(text.includes('Exec="/opt/ION Launcher/\\\\$ion\\\\".AppImage"\n'), text)
+    assert.ok(text.includes('Exec="/opt/ION Launcher/\\\\$ion\\\\".AppImage" %u\n'), text)
     assert.ok(text.includes('TryExec=/opt/ION Launcher/$ion".AppImage\n'))
     assert.ok(text.includes(`StartupWMClass=${APP_ID}\n`))
+    // The website's Open in game links come to the launcher (deeplink.js).
+    assert.ok(text.includes('MimeType=x-scheme-handler/ionlauncher;\n'))
     assert.ok(text.includes(`Icon=${APP_ID}\n`))
     assert.ok(!text.includes('NoDisplay'))
 })
@@ -52,7 +54,7 @@ test('writes the entry and icon once, rewrites it when the AppImage moves', () =
     assert.equal(sync({ APPIMAGE: '/a/ION.AppImage' }, { iconPng: () => assert.fail('icon made again') }).action, 'unchanged')
 
     assert.equal(sync({ APPIMAGE: '/b/ION.AppImage' }).action, 'written')
-    assert.match(fs.readFileSync(first.file, 'utf-8'), /^Exec="\/b\/ION\.AppImage"$/m)
+    assert.match(fs.readFileSync(first.file, 'utf-8'), /^Exec="\/b\/ION\.AppImage" %u$/m)
 })
 
 test('follows XDG_DATA_HOME', () => {
@@ -82,7 +84,7 @@ test('a development run gets its own hidden entry that starts the repository', (
     assert.equal(res.action, 'written')
     assert.equal(res.file, path.join(apps(), `${DEV_ID}.desktop`))
     const text = fs.readFileSync(res.file, 'utf-8')
-    assert.match(text, /^Exec="\/repo\/node_modules\/electron\/dist\/electron" "\/repo"$/m)
+    assert.match(text, /^Exec="\/repo\/node_modules\/electron\/dist\/electron" "\/repo" %u$/m)
     assert.match(text, /^NoDisplay=true$/m)
     assert.match(text, new RegExp(`^StartupWMClass=${DEV_ID.replace(/\./g, '\\.')}$`, 'm'))
     assert.match(text, /^Name=ION Launcher \(development\)$/m)
