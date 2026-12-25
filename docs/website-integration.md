@@ -168,7 +168,8 @@ The address answers `GET` with `Range: bytes=a-b` (end inclusive; `a-` and `-n` 
 exact `Content-Length` and `Content-Range: bytes a-b/size`; without a range, the whole file; a range
 past the end, 416. It is fetchable from the page and from its workers, and readable only by the
 website's origin. It stops answering (404) on `closeLocalWorld(id)`, when the tab loads another
-document, and when the launcher quits.
+document, and when the launcher quits. The same three stop a world that is still being packed: its
+`openLocalWorld()` answers `failed`, and the next world can be opened right away.
 
 ### From the build server
 

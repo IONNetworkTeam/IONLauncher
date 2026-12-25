@@ -25,6 +25,7 @@ const DropTarget = (() => {
         mod: DIALOG_ICONS.mod,
         resourcepack: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
         shader: DIALOG_ICONS.star,
+        schematic: '<path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/>',
         other: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'
     }
     const kindIcon = kind => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${KIND_ICON[kind] ?? KIND_ICON.other}</svg>`
@@ -97,6 +98,7 @@ const DropTarget = (() => {
                         <span data-kind="mod">${kindIcon('mod')}${t('kind.mod')}</span>
                         <span data-kind="resourcepack">${kindIcon('resourcepack')}${t('kind.resourcepack')}</span>
                         <span data-kind="shader">${kindIcon('shader')}${t('kind.shader')}</span>
+                        <span data-kind="schematic">${kindIcon('schematic')}${t('kind.schematic')}</span>
                     </div>
                 </div>
             </div>`

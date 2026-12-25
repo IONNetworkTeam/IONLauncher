@@ -164,6 +164,44 @@ test('a second world waits its turn while one is being packed', async t => {
     assert.ok((await share.openWorld(worlds[1].id, 1)).url)
 })
 
+test('closing a world, or leaving the page, stops it being packed, and the next one starts fresh', async t => {
+    const { share, sources, save, root } = await setup(t)
+    for(let i = 0; i < 6; i++) await fs.outputFile(path.join(save, 'region', `r.${i}.9.mca`), Buffer.alloc(1024 * 1024, i))
+    const [world] = await share.list(sources)
+    const zips = async () => (await fs.readdir(path.join(root, 'tmp'))).length
+    const total = world.sizeBytes
+
+    for(const leave of [() => share.closeWorld(world.id, 1), () => share.closeOwner(1)]){
+        let read = 0
+        const first = share.openWorld(world.id, 1, done => {
+            if(read === 0) leave()
+            read = done
+        })
+        assert.deepEqual(await first, { error: 'failed' })
+        assert.ok(read < total, 'it stopped before the end')
+        assert.equal(share.openCount(), 0)
+        assert.equal(await zips(), 0)
+    }
+
+    // Closed and picked again before the stopped one is cleaned up: not busy, and complete.
+    let again
+    const stopped = share.openWorld(world.id, 1, () => {
+        if(again) return
+        share.closeWorld(world.id, 1)
+        again = share.openWorld(world.id, 1)
+    })
+    assert.deepEqual(await stopped, { error: 'failed' })
+    const opened = await again
+    assert.ok(opened.size > total)
+    assert.equal(await zips(), 1)
+
+    // Another tab cannot stop it.
+    share.closeWorld(world.id, 1)
+    let asked = false
+    const other = await share.openWorld(world.id, 1, () => { if(!asked){ asked = true; share.closeWorld(world.id, 2); share.closeOwner(2) } })
+    assert.ok(other.url)
+})
+
 test('a tab that leaves takes its zips with it', async t => {
     const { share, sources } = await setup(t)
     const [world] = await share.list(sources)

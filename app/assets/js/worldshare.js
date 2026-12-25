@@ -153,7 +153,8 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
     const open = new Map()
     /** save folder → { mtime, size }: measuring a world means touching every file of it. */
     const sizes = new Map()
-    let packing = false
+    /** The world being packed: { key, owner, stop, done }, or null. One at a time: packing reads a whole save. */
+    let packing = null
     let saving = false
 
     const ready = fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {}).then(() => fsp.mkdir(tempDir, { recursive: true }))
@@ -300,9 +301,14 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
         for(const [token, entry] of open){
             if(entry.key === key && entry.owner === owner) return answerFor(token, entry)
         }
-        // One at a time: packing reads a whole save.
-        if(packing) return { error: 'busy' }
-        packing = true
+        // One that was stopped is only cleaning up: wait for that instead of saying busy.
+        while(packing){
+            if(!packing.stop.signal.aborted) return { error: 'busy' }
+            await packing.done
+        }
+        const stop = new AbortController()
+        let finished
+        packing = { key, owner, stop, done: new Promise(resolve => { finished = resolve }) }
         let file = null
         try {
             await ready
@@ -323,19 +329,23 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
 
             const token = crypto.randomBytes(24).toString('hex')
             file = path.join(tempDir, `${token}.zip`)
-            const packed = await WorldZip.packWorld(files, file, { onProgress })
+            const packed = await WorldZip.packWorld(files, file, { onProgress, signal: stop.signal })
+            // Stopped as the last bytes were written: nobody is left to read it.
+            if(stop.signal.aborted) return { error: 'failed' }
             const entry = { key, owner, file, size: packed.size, name: world.name }
             open.set(token, entry)
             file = null
             return answerFor(token, entry)
         } catch(err) {
+            if(stop.signal.aborted) return { error: 'failed' }
             logger.warn('Could not pack a world.', err)
             if(err?.code === 'ENOSPC') return { error: 'no_space' }
             if(err?.code === 'too_large' || err?.message === 'too many files') return { error: 'too_large' }
             return { error: 'failed' }
         } finally {
-            packing = false
             if(file) await fsp.rm(file, { force: true }).catch(() => {})
+            packing = null
+            finished()
         }
     }
 
@@ -346,8 +356,9 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
         fsp.rm(entry.file, { force: true }).catch(() => {})
     }
 
-    /** The page is done with a world: its zip goes. */
+    /** The page is done with a world: its zip goes, and packing it stops. */
     function closeWorld(key, owner){
+        if(packing?.key === key && packing.owner === owner) packing.stop.abort()
         for(const [token, entry] of open){
             if(entry.dropped == null && entry.key === key && entry.owner === owner) drop(token)
         }
@@ -362,6 +373,7 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
 
     /** A tab went to another page, or away: everything it had open goes. */
     function closeOwner(owner){
+        if(packing?.owner === owner) packing.stop.abort()
         for(const [token, entry] of open){
             if(entry.owner === owner) drop(token)
         }
@@ -369,6 +381,7 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
 
     /** On exit. */
     function dispose(){
+        packing?.stop.abort()
         open.clear()
         try { fs.rmSync(tempDir, { recursive: true, force: true }) } catch { /* the next start empties it */ }
     }

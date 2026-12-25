@@ -154,7 +154,8 @@ contextBridge.exposeInMainWorld('ionLauncher', {
         return ask('web:openLocalWorld', { world: id }, onProgress, { error: 'failed' })
     },
     /**
-     * Done with a world opened by openLocalWorld(): its address stops answering.
+     * Done with a world opened by openLocalWorld(): its address stops answering. One that is still
+     * being packed is stopped, and its openLocalWorld() answers `failed`.
      *
      * @param {string} id
      */

@@ -1179,6 +1179,7 @@ restart = "Restart Minecraft to use it."
 mod = "Mods"
 resourcepack = "Resource packs"
 shader = "Shader packs"
+schematic = "Schematics → Build"
 
 [js.dropTarget.kindLower]
 resourcepack = "resource pack"
