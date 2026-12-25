@@ -6,7 +6,7 @@ const path = require('path')
 const zlib = require('zlib')
 const AdmZip = require('adm-zip')
 
-const { createWorldShare, parseRange, isExportUrl, retryAfterMs } = require('../app/assets/js/worldshare')
+const { createWorldShare, parseRange, isExportUrl, isSchematicUrl, isSchematicName, schematicFileName, retryAfterMs } = require('../app/assets/js/worldshare')
 
 const SITE = 'https://ion.example'
 
@@ -266,4 +266,114 @@ test('saveWorld waits out one short 429, and does one save at a time', async t =
     release()
     assert.deepEqual(await first, { ok: true, folder: 'Once' })
     assert.equal(n, 2)
+})
+
+/* Schematics */
+
+const SCHEM_URL = 'https://api.ion.example/media/build/schematic/abcdefghij0123456789/castle.schem'
+
+test('isSchematicUrl, isSchematicName and schematicFileName', () => {
+    assert.equal(isSchematicUrl(SCHEM_URL, SITE), true)
+    assert.equal(isSchematicUrl(SCHEM_URL.replace('.schem', '.schematic'), SITE), true)
+    for(const bad of [
+        SCHEM_URL + '?x=1',
+        SCHEM_URL.replace('api.ion.example', 'evil.example'),
+        SCHEM_URL.replace('https:', 'http:'),
+        SCHEM_URL.replace('.schem', '.exe'),
+        'https://api.ion.example/media/build/schematic/short/castle.schem',
+        'https://api.ion.example/media/build/download/tkt/Castle.zip'
+    ]) assert.equal(isSchematicUrl(bad, SITE), false, bad)
+
+    for(const ok of ['a.schem', 'Big Castle.SCHEMATIC', 'tower.litematic']) assert.equal(isSchematicName(ok), true, ok)
+    for(const bad of ['a.zip', '.schem', 'schem', 'a.schem.exe', '', null]) assert.equal(isSchematicName(bad), false, String(bad))
+
+    assert.equal(schematicFileName('My Big Castle.schem'), 'My-Big-Castle.schem')
+    assert.equal(schematicFileName('../../etc/passwd.schem'), 'passwd.schem')
+    assert.equal(schematicFileName('C:\\Users\\x\\tower.litematic'), 'tower.litematic')
+    assert.equal(schematicFileName('a<b>:c?.schematic'), 'a_b__c_.schematic')
+    assert.equal(schematicFileName('...schem'), 'schematic.schem')
+    assert.equal(schematicFileName('noext'), 'noext.schem')
+})
+
+test('dropped schematics wait for a page, are served to it, and go when it is done', async t => {
+    const { share, root } = await setup(t)
+    const a = path.join(root, 'drop', 'Castle Gate.schem')
+    const b = path.join(root, 'drop', 'notes.txt')
+    const c = path.join(root, 'drop', 'tower.litematic')
+    await fs.outputFile(a, Buffer.alloc(5000, 6))
+    await fs.outputFile(b, 'not a schematic')
+    await fs.outputFile(c, Buffer.alloc(0))
+
+    const offered = await share.offerFiles([a, b, c, path.join(root, 'drop', 'missing.schem')])
+    assert.equal(offered.taken, 2)
+    assert.deepEqual(offered.refused, [{ name: 'notes.txt', reason: 'unsupported' }, { name: 'missing.schem', reason: 'failed' }])
+    assert.equal(share.waitingFiles(), 2)
+
+    const files = share.takeFiles(5)
+    assert.deepEqual(files.map(f => [f.name, f.size]), [['Castle Gate.schem', 5000], ['tower.litematic', 0]])
+    assert.match(files[0].url, /^ionworld:\/\/local\/[0-9a-f]{48}\/Castle%20Gate\.schem$/)
+    assert.ok(!JSON.stringify(files).includes(root))
+    // Taken once: a second page gets nothing.
+    assert.deepEqual(share.takeFiles(6), [])
+    assert.equal(share.waitingFiles(), 0)
+
+    const whole = await get(share, files[0].url)
+    assert.equal(whole.status, 200)
+    assert.equal(whole.headers.get('content-type'), 'application/octet-stream')
+    assert.equal((await whole.arrayBuffer()).byteLength, 5000)
+    assert.equal((await get(share, files[0].url, { range: 'bytes=0-9' })).status, 206)
+    const empty = await get(share, files[1].url)
+    assert.equal(empty.status, 200)
+    assert.equal(empty.headers.get('content-length'), '0')
+
+    // The copy is the launcher's: the dropped file can go.
+    await fs.remove(a)
+    assert.equal((await get(share, files[0].url)).status, 200)
+
+    share.closeFile(files[0].id, 6)
+    assert.equal((await get(share, files[0].url)).status, 200)
+    share.closeFile(files[0].id, 5)
+    assert.equal((await get(share, files[0].url)).status, 404)
+    share.closeOwner(5)
+    assert.equal(share.openCount(), 0)
+})
+
+test('a dropped file nobody has taken does not answer yet', async t => {
+    const { share, root } = await setup(t)
+    const a = path.join(root, 'drop', 'a.schem')
+    await fs.outputFile(a, 'x')
+    await share.offerFiles([a])
+    const token = (await fs.readdir(path.join(root, 'tmp')))[0].replace('.file', '')
+    assert.equal((await get(share, `ionworld://local/${token}/a.schem`)).status, 404)
+    share.takeFiles(1)
+    assert.equal((await get(share, `ionworld://local/${token}/a.schem`)).status, 200)
+})
+
+test('saveSchematic writes into WorldEdit\'s folder, or Litematica\'s when only that is there, and never over a file', async t => {
+    const body = Buffer.alloc(3000, 8)
+    let fetched = 0
+    const { share, game, root } = await setup(t, { fetch: async () => { fetched++; return answer(body) } })
+    const first = await share.saveSchematic({ url: SCHEM_URL, name: 'Castle Gate' }, game)
+    assert.deepEqual(first, { ok: true, file: 'Castle-Gate.schem', folder: 'worldedit' })
+    assert.ok((await fs.readFile(path.join(game, 'config', 'worldedit', 'schematics', 'Castle-Gate.schem'))).equals(body))
+    assert.deepEqual(await share.saveSchematic({ url: SCHEM_URL, name: 'Castle Gate.schem' }, game), { ok: true, file: 'Castle-Gate-2.schem', folder: 'worldedit' })
+
+    const lite = path.join(root, 'instances', 'lite')
+    await fs.ensureDir(path.join(lite, 'schematics'))
+    assert.deepEqual(await share.saveSchematic({ url: SCHEM_URL, name: 'x' }, lite), { ok: true, file: 'x.schem', folder: 'litematica' })
+    assert.ok(await fs.pathExists(path.join(lite, 'schematics', 'x.schem')))
+
+    assert.deepEqual(await share.saveSchematic({ url: 'https://evil.example/media/build/schematic/abcdefghij0123456789/a.schem', name: 'x' }, game), { ok: false, reason: 'bad_url' })
+    assert.equal(fetched, 3)
+    assert.deepEqual(await fs.readdir(path.join(root, 'tmp')), [])
+})
+
+test('saveSchematic refuses a file past its limit and an expired link', async t => {
+    let next
+    const { share, game } = await setup(t, { fetch: async () => next() })
+    next = () => new Response(Buffer.from('x'), { status: 200, headers: { 'content-length': String(65 * 1024 * 1024) } })
+    assert.deepEqual(await share.saveSchematic({ url: SCHEM_URL, name: 'x' }, game), { ok: false, reason: 'too_large' })
+    next = () => new Response(null, { status: 410 })
+    assert.deepEqual(await share.saveSchematic({ url: SCHEM_URL, name: 'x' }, game), { ok: false, reason: 'expired' })
+    assert.deepEqual(await fs.readdir(path.join(game, 'config', 'worldedit', 'schematics')), [])
 })

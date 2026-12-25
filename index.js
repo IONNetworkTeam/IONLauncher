@@ -629,6 +629,11 @@ ipcMain.handle('worlds:list', (e, sources) => fromLauncher(e) ? worldShare.list(
 ipcMain.handle('worlds:open', (e, key, owner, request) => fromLauncher(e) ? worldShare.openWorld(String(key), owner, progressTo(request)) : { error: 'failed' })
 ipcMain.on('worlds:close', (e, key, owner) => { if(fromLauncher(e)) worldShare.closeWorld(String(key), owner) })
 ipcMain.handle('worlds:save', (e, world, gameDir, request) => fromLauncher(e) ? worldShare.saveWorld(world, String(gameDir), progressTo(request)) : { ok: false, reason: 'failed' })
+// Schematics: files dropped onto the launcher for the shelf, and one from the shelf into a game folder.
+ipcMain.handle('worlds:offerFiles', (e, paths) => fromLauncher(e) ? worldShare.offerFiles(paths) : { taken: 0, refused: [] })
+ipcMain.handle('worlds:takeFiles', (e, owner) => fromLauncher(e) ? worldShare.takeFiles(owner) : [])
+ipcMain.on('worlds:closeFile', (e, id, owner) => { if(fromLauncher(e)) worldShare.closeFile(String(id), owner) })
+ipcMain.handle('worlds:saveSchematic', (e, file, gameDir, request) => fromLauncher(e) ? worldShare.saveSchematic(file, String(gameDir), progressTo(request)) : { ok: false, reason: 'failed' })
 
 // Sign out of the website: it keeps its login in localStorage, mirrored into the ion_session
 // cookie (the site's src/lib/auth/session.ts). The web tabs are reloaded by the renderer after.

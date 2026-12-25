@@ -11,6 +11,10 @@
  * (`ionLauncher.saveWorld()`), and the launcher downloads and unpacks it into a `saves` folder the
  * player picked in the launcher's own window.
  *
+ * Schematics take the same two roads: files dropped onto the launcher wait here until the page
+ * takes them (`takeDroppedFiles()`), served like the world zip; and a schematic from the shelf is
+ * downloaded into a game folder's schematics (`saveSchematic()`).
+ *
  * What the page can and cannot do here: it names a world only by an opaque key from the last
  * listing; nothing is packed before it asks; a zip is answered only to the website's own origin
  * (never to a page of another) and only while its token lives; a download is fetched only from the website's own hosts and
@@ -41,6 +45,15 @@ const MAX_WORLDS = 300
 /** The longest the launcher waits when the download says "later" (429). */
 const MAX_RETRY_AFTER_MS = 30000
 const EXPORT_PATH = /^\/media\/build\/download\/[^/]+\/[^/]+\.zip$/
+/** The website's own rule for a schematic's download link (its schematics.ts). */
+const SCHEMATIC_PATH = /^\/media\/build\/schematic\/[A-Za-z0-9_-]{16,128}\/[^/?#]{1,160}\.(schem|schematic)$/
+/** What the build area's shelf takes. */
+const SCHEMATIC_EXTENSIONS = ['.schem', '.schematic', '.litematic']
+/** A dropped file past this is not handed over; the website has its own, smaller limit. */
+const MAX_FILE_BYTES = 64 * 1024 * 1024
+const MAX_DROPPED_FILES = 20
+/** Dropped files nobody took are let go after this. */
+const DROPPED_TTL_MS = 10 * 60 * 1000
 
 /* Pure parts */
 
@@ -78,13 +91,40 @@ function isLocalHost(hostname){
  * @param {string} siteUrl The configured website.
  */
 function isExportUrl(url, siteUrl){
+    return isSiteMedia(url, siteUrl, EXPORT_PATH, true)
+}
+
+/** The same for a schematic's download link; it carries no query. */
+function isSchematicUrl(url, siteUrl){
+    return isSiteMedia(url, siteUrl, SCHEMATIC_PATH, false)
+}
+
+function isSiteMedia(url, siteUrl, shape, query){
     let u, site
     try { u = new URL(url); site = new URL(siteUrl) } catch { return false }
-    if(u.username || u.password || !EXPORT_PATH.test(u.pathname)) return false
+    if(u.username || u.password || !shape.test(u.pathname) || (!query && u.search)) return false
     if(isLocalHost(site.hostname)) return isLocalHost(u.hostname) && (u.protocol === 'http:' || u.protocol === 'https:')
     if(u.protocol !== 'https:') return false
     const base = site.hostname.split('.').slice(-2).join('.')
     return u.hostname === site.hostname || u.hostname === base || u.hostname.endsWith('.' + base)
+}
+
+/** Whether a file name is a schematic the shelf takes. */
+function isSchematicName(name){
+    const lower = String(name ?? '').toLowerCase()
+    return SCHEMATIC_EXTENSIONS.some(ext => lower.endsWith(ext) && lower.length > ext.length)
+}
+
+/**
+ * A schematic's file name every system takes, keeping its extension: WorldEdit names it by this
+ * on the command line, so blanks become dashes.
+ */
+function schematicFileName(name){
+    const base = path.posix.basename(String(name ?? '').replace(/\\/g, '/'))
+    const ext = SCHEMATIC_EXTENSIONS.find(e => base.toLowerCase().endsWith(e)) ?? '.schem'
+    const stem = base.toLowerCase().endsWith(ext) ? base.slice(0, -ext.length) : base
+    const clean = stem.replace(/[\\/<>:"|?*\u0000-\u001f]/g, '_').replace(/\s+/g, '-').replace(/^[.-]+|[.-]+$/g, '').slice(0, 80)
+    return (clean || 'schematic') + ext
 }
 
 /** Seconds or a date, as milliseconds to wait; null when it says neither. */
@@ -109,7 +149,7 @@ function retryAfterMs(header, now = Date.now()){
 function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirsInUse = async () => new Set(), logger = { info(){}, warn(){} } }){
     /** key → world, from the last listing. */
     const known = new Map()
-    /** token → { key, owner, file, size, name } */
+    /** token → { key, owner, file, size, name }; a dropped file also has `dropped` (when) and waits with owner null. */
     const open = new Map()
     /** save folder → { mtime, size }: measuring a world means touching every file of it. */
     const sizes = new Map()
@@ -186,6 +226,65 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
     }
 
     const answerFor = (token, entry) => ({ url: `${SCHEME}://local/${token}/world.zip`, size: entry.size, name: entry.name })
+    const fileAnswer = (token, entry) => ({ id: entry.key, name: entry.name, size: entry.size, url: `${SCHEME}://local/${token}/${encodeURIComponent(entry.name)}` })
+
+    function forgetStale(now = Date.now()){
+        for(const [token, entry] of open){
+            if(entry.dropped != null && entry.owner == null && now - entry.dropped > DROPPED_TTL_MS) drop(token)
+        }
+    }
+
+    /**
+     * Files the player dropped onto the launcher for the build area. Each is copied, so the page
+     * reads the file as it was when it was dropped, and waits for a page to take it.
+     *
+     * @param {string[]} paths
+     * @returns {Promise<{taken: number, refused: {name: string, reason: 'unsupported'|'too_large'|'failed'}[]}>}
+     */
+    async function offerFiles(paths){
+        await ready
+        forgetStale()
+        const refused = []
+        let taken = 0
+        for(const from of (Array.isArray(paths) ? paths : []).slice(0, MAX_DROPPED_FILES)){
+            const name = path.basename(String(from))
+            try {
+                if(!isSchematicName(name)){ refused.push({ name, reason: 'unsupported' }); continue }
+                const stat = await fsp.stat(from)
+                if(!stat.isFile()){ refused.push({ name, reason: 'unsupported' }); continue }
+                if(stat.size > MAX_FILE_BYTES){ refused.push({ name, reason: 'too_large' }); continue }
+                const token = crypto.randomBytes(24).toString('hex')
+                const file = path.join(tempDir, `${token}.file`)
+                await fsp.copyFile(from, file)
+                open.set(token, { key: crypto.randomBytes(12).toString('hex'), owner: null, file, size: (await fsp.stat(file)).size, name, dropped: Date.now() })
+                taken++
+            } catch(err) {
+                logger.warn('Could not take a dropped file.', err)
+                refused.push({ name, reason: 'failed' })
+            }
+        }
+        return { taken, refused }
+    }
+
+    /** The dropped files waiting, handed to the page that asks: they are its own from here on. */
+    function takeFiles(owner){
+        forgetStale()
+        const out = []
+        for(const [token, entry] of open){
+            if(entry.dropped == null || entry.owner != null) continue
+            entry.owner = owner
+            out.push(fileAnswer(token, entry))
+        }
+        return out
+    }
+
+    /** How many dropped files wait for a page. */
+    function waitingFiles(){
+        forgetStale()
+        let n = 0
+        for(const entry of open.values()) if(entry.dropped != null && entry.owner == null) n++
+        return n
+    }
 
     /**
      * Pack a listed world and give it an address.
@@ -250,7 +349,14 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
     /** The page is done with a world: its zip goes. */
     function closeWorld(key, owner){
         for(const [token, entry] of open){
-            if(entry.key === key && entry.owner === owner) drop(token)
+            if(entry.dropped == null && entry.key === key && entry.owner === owner) drop(token)
+        }
+    }
+
+    /** The page is done with a dropped file. */
+    function closeFile(id, owner){
+        for(const [token, entry] of open){
+            if(entry.dropped != null && entry.key === id && entry.owner === owner) drop(token)
         }
     }
 
@@ -295,12 +401,14 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
 
         let url
         try { url = new URL(request.url) } catch { return refuse(404) }
-        const m = /^\/([0-9a-f]{48})\/world\.zip$/.exec(url.pathname)
+        const m = /^\/([0-9a-f]{48})\/[^/]+$/.exec(url.pathname)
         const entry = url.hostname === 'local' && m ? open.get(m[1]) : null
-        if(!entry) return refuse(404)
+        // A dropped file answers once a page has taken it.
+        if(!entry || (entry.dropped != null && entry.owner == null)) return refuse(404)
 
-        const headers = { ...cors, 'Accept-Ranges': 'bytes', 'Content-Type': 'application/zip', 'Cache-Control': 'no-store' }
-        const range = parseRange(request.headers.get('range'), entry.size)
+        const headers = { ...cors, 'Accept-Ranges': 'bytes', 'Content-Type': entry.dropped != null ? 'application/octet-stream' : 'application/zip', 'Cache-Control': 'no-store' }
+        const range = entry.size === 0 ? null : parseRange(request.headers.get('range'), entry.size)
+        if(entry.size === 0) return new Response(null, { status: 200, headers: { ...headers, 'Content-Length': '0' } })
         if(range === false){
             return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${entry.size}` } })
         }
@@ -311,6 +419,56 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
         const status = range ? 206 : 200
         if(request.method === 'HEAD') return new Response(null, { status, headers })
         return new Response(Readable.toWeb(fs.createReadStream(entry.file, { start, end })), { status, headers })
+    }
+
+    /**
+     * Fetch a checked address into a file of the launcher's own.
+     *
+     * @returns {Promise<{ok: true, bytes: number}|{ok: false, reason: 'expired'|'too_large'|'no_space'|'failed'}>}
+     */
+    async function download(url, file, { maxBytes, roomIn = [], onProgress }){
+        // No redirects: the address was checked, where it leads to was not.
+        let res = await fetchImpl(url, { redirect: 'error', credentials: 'omit' })
+        if(res.status === 429){
+            const wait = retryAfterMs(res.headers.get('retry-after'))
+            if(wait == null || wait > MAX_RETRY_AFTER_MS) return { ok: false, reason: 'failed' }
+            await res.body?.cancel().catch(() => {})
+            await new Promise(resolve => setTimeout(resolve, wait))
+            res = await fetchImpl(url, { redirect: 'error', credentials: 'omit' })
+        }
+        if([403, 404, 410].includes(res.status)) return { ok: false, reason: 'expired' }
+        if(res.status !== 200 || !res.body) return { ok: false, reason: 'failed' }
+
+        const declared = Number(res.headers.get('content-length'))
+        const total = Number.isFinite(declared) && declared > 0 ? declared : 0
+        if(total > maxBytes){
+            await res.body.cancel().catch(() => {})
+            return { ok: false, reason: 'too_large' }
+        }
+        for(const dir of [tempDir, ...roomIn]){
+            if(await freeBytes(dir) < total + SPACE_MARGIN){
+                await res.body.cancel().catch(() => {})
+                return { ok: false, reason: 'no_space' }
+            }
+        }
+        let done = 0
+        const count = new Transform({
+            transform(chunk, _enc, cb){
+                done += chunk.length
+                if(done > maxBytes) return cb(new WorldZip.ZipError('too_large'))
+                onProgress?.(done, Math.max(total, done))
+                cb(null, chunk)
+            }
+        })
+        await pipeline(Readable.fromWeb(res.body), count, fs.createWriteStream(file))
+        if(total && done !== total) return { ok: false, reason: 'failed' }
+        return { ok: true, bytes: done }
+    }
+
+    const reasonOf = err => {
+        if(err?.code === 'ENOSPC') return 'no_space'
+        if(err?.code === 'too_large' || err?.code === 'bad_zip') return err.code
+        return 'failed'
     }
 
     /**
@@ -328,57 +486,77 @@ function createWorldShare({ tempDir, siteOrigin, siteUrl, fetch: fetchImpl, dirs
         const file = path.join(tempDir, `download-${crypto.randomBytes(12).toString('hex')}.zip`)
         try {
             await ready
-            // No redirects: the address was checked, where it leads to was not.
-            let res = await fetchImpl(world.url, { redirect: 'error', credentials: 'omit' })
-            if(res.status === 429){
-                const wait = retryAfterMs(res.headers.get('retry-after'))
-                if(wait == null || wait > MAX_RETRY_AFTER_MS) return { ok: false, reason: 'failed' }
-                await res.body?.cancel().catch(() => {})
-                await new Promise(resolve => setTimeout(resolve, wait))
-                res = await fetchImpl(world.url, { redirect: 'error', credentials: 'omit' })
-            }
-            if([403, 404, 410].includes(res.status)) return { ok: false, reason: 'expired' }
-            if(res.status !== 200 || !res.body) return { ok: false, reason: 'failed' }
-
-            const declared = Number(res.headers.get('content-length'))
-            const total = Number.isFinite(declared) && declared > 0 ? declared : 0
-            if(total > MAX_DOWNLOAD_BYTES){
-                await res.body.cancel().catch(() => {})
-                return { ok: false, reason: 'too_large' }
-            }
             // The zip, and the world out of it, on the same disk or not: ask for room for both where each goes.
             await fsp.mkdir(gameDir, { recursive: true })
-            if(await freeBytes(tempDir) < total + SPACE_MARGIN || await freeBytes(gameDir) < total + SPACE_MARGIN){
-                await res.body.cancel().catch(() => {})
-                return { ok: false, reason: 'no_space' }
-            }
-
-            let done = 0
-            const count = new Transform({
-                transform(chunk, _enc, cb){
-                    done += chunk.length
-                    if(done > MAX_DOWNLOAD_BYTES) return cb(new WorldZip.ZipError('too_large'))
-                    onProgress?.(done, Math.max(total, done))
-                    cb(null, chunk)
-                }
-            })
-            await pipeline(Readable.fromWeb(res.body), count, fs.createWriteStream(file))
-            if(total && done !== total) return { ok: false, reason: 'failed' }
-
+            const got = await download(world.url, file, { maxBytes: MAX_DOWNLOAD_BYTES, roomIn: [gameDir], onProgress })
+            if(!got.ok) return got
             const { folder } = await WorldZip.extractWorld(file, path.join(gameDir, 'saves'), world.name)
             return { ok: true, folder }
         } catch(err) {
             logger.warn('Could not save a world from the build server.', err)
-            if(err?.code === 'ENOSPC') return { ok: false, reason: 'no_space' }
-            if(err?.code === 'too_large' || err?.code === 'bad_zip') return { ok: false, reason: err.code }
-            return { ok: false, reason: 'failed' }
+            return { ok: false, reason: reasonOf(err) }
         } finally {
             saving = false
             await fsp.rm(file, { force: true }).catch(() => {})
         }
     }
 
-    return { list, openWorld, closeWorld, closeOwner, dispose, respond, saveWorld, openCount: () => open.size }
+    /**
+     * Where a schematic goes in a game folder: WorldEdit's folder, or Litematica's when that one is
+     * there and WorldEdit's is not.
+     */
+    async function schematicFolder(gameDir){
+        const worldedit = path.join(gameDir, 'config', 'worldedit', 'schematics')
+        const litematica = path.join(gameDir, 'schematics')
+        const has = dir => fsp.stat(dir).then(s => s.isDirectory(), () => false)
+        if(!await has(worldedit) && await has(litematica)) return { kind: 'litematica', dir: litematica }
+        return { kind: 'worldedit', dir: worldedit }
+    }
+
+    /**
+     * Download a schematic from the shelf into a game folder's schematics.
+     *
+     * @param {{url: string, name: string}} schematic What the page handed over.
+     * @param {string} gameDir The game folder the player picked.
+     * @param {(done: number, total: number) => void} [onProgress]
+     * @returns {Promise<{ok: true, file: string, folder: 'worldedit'|'litematica'}|{ok: false, reason: 'busy'|'bad_url'|'expired'|'no_space'|'too_large'|'failed'}>}
+     */
+    async function saveSchematic(schematic, gameDir, onProgress){
+        if(!isSchematicUrl(schematic?.url, siteUrl())) return { ok: false, reason: 'bad_url' }
+        if(saving) return { ok: false, reason: 'busy' }
+        saving = true
+        const file = path.join(tempDir, `download-${crypto.randomBytes(12).toString('hex')}.schem`)
+        try {
+            await ready
+            const target = await schematicFolder(gameDir)
+            await fsp.mkdir(target.dir, { recursive: true })
+            const got = await download(schematic.url, file, { maxBytes: MAX_FILE_BYTES, roomIn: [target.dir], onProgress })
+            if(!got.ok) return got
+            // The extension is the link's: the name is only what the player called it.
+            const ext = path.extname(new URL(schematic.url).pathname).toLowerCase()
+            const wanted = schematicFileName(`${String(schematic.name ?? '').replace(/\.(schem|schematic|litematic)$/i, '') || 'schematic'}${ext}`)
+            const stem = wanted.slice(0, -ext.length)
+            for(let n = 1; n < 1000; n++){
+                const name = n === 1 ? wanted : `${stem}-${n}${ext}`
+                try {
+                    // Never over a file that is there: the copy fails instead, and the next name is tried.
+                    await fsp.copyFile(file, path.join(target.dir, name), fs.constants.COPYFILE_EXCL)
+                    return { ok: true, file: name, folder: target.kind }
+                } catch(err) {
+                    if(err?.code !== 'EEXIST') throw err
+                }
+            }
+            return { ok: false, reason: 'failed' }
+        } catch(err) {
+            logger.warn('Could not save a schematic from the build server.', err)
+            return { ok: false, reason: reasonOf(err) === 'bad_zip' ? 'failed' : reasonOf(err) }
+        } finally {
+            saving = false
+            await fsp.rm(file, { force: true }).catch(() => {})
+        }
+    }
+
+    return { list, openWorld, closeWorld, closeOwner, dispose, respond, saveWorld, saveSchematic, offerFiles, takeFiles, waitingFiles, closeFile, openCount: () => open.size }
 }
 
-module.exports = { SCHEME, createWorldShare, parseRange, isExportUrl, retryAfterMs }
+module.exports = { SCHEME, SCHEMATIC_EXTENSIONS, createWorldShare, parseRange, isExportUrl, isSchematicUrl, isSchematicName, schematicFileName, retryAfterMs }

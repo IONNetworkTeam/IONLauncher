@@ -7,8 +7,9 @@
  * Challenges tab is opened in the background shortly after start, since it reports the user's coins.
  *
  * The website talks to the launcher through webbridge.js: `web:report`, `web:toast`,
- * `web:linkMinecraft`, `web:play`, `web:immersive` and the worlds on this computer
- * (`web:localWorlds`, `web:openLocalWorld`, `web:closeLocalWorld`, `web:saveWorld`); see
+ * `web:linkMinecraft`, `web:play`, `web:immersive`, `web:building`, and the worlds and schematics
+ * on this computer (`web:localWorlds`, `web:openLocalWorld`, `web:closeLocalWorld`,
+ * `web:saveWorld`, `web:takeDroppedFiles`, `web:closeDroppedFile`, `web:saveSchematic`); see
  * docs/website-integration.md.
  *
  * A page can have the whole window (the build area's web editor does): the title bar then holds
@@ -304,6 +305,7 @@ function onBridgeMessage(view, channel, payload){
             minecraftName: typeof payload.minecraftName === 'string' ? payload.minecraftName : null,
             balance: Number.isFinite(payload.balance) ? payload.balance : null
         }
+        if(!webState.loggedIn) setBuildLast(null)
         renderWebState()
         promptForAccount()
     } else if(channel === 'web:toast' && typeof payload.text === 'string' && typeof payload.href === 'string'){
@@ -325,6 +327,10 @@ function onBridgeMessage(view, channel, payload){
         renderImmersive()
     } else if(channel === 'web:closeLocalWorld' && typeof payload.world === 'string'){
         ipcRenderer.send('worlds:close', payload.world, view.getWebContentsId())
+    } else if(channel === 'web:closeDroppedFile' && typeof payload.file === 'string'){
+        ipcRenderer.send('worlds:closeFile', payload.file, view.getWebContentsId())
+    } else if(channel === 'web:building'){
+        setBuildLast(payload.world)
     } else if(Number.isInteger(payload.id) && Object.hasOwn(WORLD_QUESTIONS, channel)){
         // Progress finds its way back to the asking page by this name.
         const request = `${view.getWebContentsId()}:${payload.id}`
@@ -370,6 +376,8 @@ async function gameFolders(){
 }
 
 const WORLD_QUESTIONS = {
+    'web:takeDroppedFiles': view => ipcRenderer.invoke('worlds:takeFiles', view.getWebContentsId()),
+    'web:saveSchematic': (_view, payload, request) => saveSchematicFromWebsite(payload, request),
     'web:localWorlds': async () => ipcRenderer.invoke('worlds:list', (await gameFolders()).map(({ id, label, dir }) => ({ id, label, dir }))),
     'web:openLocalWorld': async (view, payload, request) => {
         if(typeof payload.world !== 'string') return { error: 'gone' }
@@ -393,7 +401,13 @@ async function saveWorldFromWebsite(payload, request){
         const version = typeof payload.mcVersion === 'string' ? payload.mcVersion.trim() : ''
         const folders = await gameFolders()
         if(folders.length === 0) return { ok: false, reason: 'failed' }
-        const target = await askWhereToSave(name, version, folders)
+        const first = folders.find(f => version && f.version === version) ?? folders.find(f => f.id === 'outside') ?? folders[0]
+        const target = await askWhereToSave(folders, first, {
+            title: Lang.queryJS('shell.worlds.title', { name }),
+            body: Lang.queryJS(version ? 'shell.worlds.bodyVersion' : 'shell.worlds.body', { version }),
+            note: Lang.queryJS('shell.worlds.note'),
+            save: Lang.queryJS('shell.worlds.save')
+        })
         if(!target) return { ok: false, reason: 'cancelled' }
         const res = await ipcRenderer.invoke('worlds:save', { url: payload.url, name }, target.dir, request)
         if(res?.ok) showNote(Lang.queryJS('shell.worlds.saved', { name, where: target.label }))
@@ -404,21 +418,127 @@ async function saveWorldFromWebsite(payload, request){
 }
 
 /**
- * Ask which Minecraft gets the world. The one made for the world's version is picked to begin with.
+ * The website's `saveSchematic()`: a schematic from the shelf into a game folder's schematics.
+ * The release that is selected is picked to begin with: it is the one the player is about to play.
+ */
+async function saveSchematicFromWebsite(payload, request){
+    if(typeof payload.url !== 'string') return { ok: false, reason: 'bad_url' }
+    if(savingWorld) return { ok: false, reason: 'busy' }
+    savingWorld = true
+    try {
+        const name = typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : 'schematic'
+        const folders = await gameFolders()
+        if(folders.length === 0) return { ok: false, reason: 'failed' }
+        const first = folders.find(f => f.id === ConfigManager.getSelectedServer()) ?? folders[0]
+        const target = await askWhereToSave(folders, first, {
+            title: Lang.queryJS('shell.worlds.schematicTitle', { name }),
+            body: Lang.queryJS('shell.worlds.schematicBody'),
+            note: Lang.queryJS('shell.worlds.schematicNote'),
+            save: Lang.queryJS('shell.worlds.schematicSave')
+        })
+        if(!target) return { ok: false, reason: 'cancelled' }
+        const res = await ipcRenderer.invoke('worlds:saveSchematic', { url: payload.url, name }, target.dir, request)
+        if(res?.ok) showNote(Lang.queryJS('shell.worlds.schematicSaved', { file: res.file, where: target.label }))
+        return res
+    } finally {
+        savingWorld = false
+    }
+}
+
+/**
+ * Schematics dropped onto the launcher (droptarget.js) go to the build area's shelf: the launcher
+ * keeps a copy for the page, shows the Build tab and tells a page that is already there.
  *
+ * @param {string[]} paths
+ */
+async function offerToBuildArea(paths){
+    const res = await ipcRenderer.invoke('worlds:offerFiles', paths)
+    if(res.refused?.length) showNote(Lang.queryJS('shell.worlds.dropRefused', { names: res.refused.map(r => r.name).join(', ') }), false)
+    if(!res.taken) return
+    showNote(res.taken === 1 ? Lang.queryJS('shell.worlds.dropTakenOne') : Lang.queryJS('shell.worlds.dropTaken', { n: res.taken }))
+    // A page that is up hears of it; one that opens now asks for the files when it is there.
+    const view = webviews.build
+    if(getCurrentView() === VIEWS.settings && typeof Workspace !== 'undefined') Workspace.close('build')
+    else if(getCurrentView() === VIEWS.landing && currentTab !== 'build') showTab('build')
+    if(view?.dataset.ready === 'true') view.send('web:filesDropped')
+}
+
+/* Continue building */
+
+const BUILD_LAST_KEY = 'ion.build.last'
+/** The world the website last reported as the one being built, or null. Read by panels.js. */
+window.ionBuildLast = null
+
+/** A picture is drawn only from the website's own hosts. */
+function sitePicture(url){
+    try {
+        const u = new URL(url)
+        const site = new URL(Web.url)
+        const local = h => h === 'localhost' || h === '127.0.0.1'
+        if(local(site.hostname)) return local(u.hostname) && /^https?:$/.test(u.protocol) ? u.href : null
+        const base = site.hostname.split('.').slice(-2).join('.')
+        return u.protocol === 'https:' && (u.hostname === base || u.hostname.endsWith('.' + base)) ? u.href : null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Take what the build area reported (`ionLauncher.building`), keep it for the next start, and show
+ * it: the Build tab's peek and a page in the Play tab's pager.
+ *
+ * @param {?{id: string, name: string, picture: ?string, editedAt: ?number}} world
+ * @param {boolean} [keep] Write it down for the next start.
+ */
+function setBuildLast(world, keep = true){
+    const ok = world != null && typeof world === 'object' && typeof world.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(world.id) && typeof world.name === 'string' && world.name.trim() !== ''
+    const next = ok ? {
+        id: world.id,
+        name: world.name.trim().slice(0, 80),
+        picture: typeof world.picture === 'string' ? sitePicture(world.picture) : null,
+        editedAt: Number.isFinite(world.editedAt) && world.editedAt > 0 ? world.editedAt : null
+    } : null
+    if(JSON.stringify(next) === JSON.stringify(window.ionBuildLast)) return
+    window.ionBuildLast = next
+    if(keep){
+        if(next) localStorage.setItem(BUILD_LAST_KEY, JSON.stringify(next))
+        else localStorage.removeItem(BUILD_LAST_KEY)
+    }
+    renderBuildLast()
+}
+
+function renderBuildLast(){
+    const b = window.ionBuildLast
+    if(typeof TitleBar !== 'undefined'){
+        TitleBar.setPeek('build', b ? {
+            img: b.picture || (typeof Slices !== 'undefined' ? Slices.wallsFor(Slices.releases()[0]?.id)[0] : '') || '',
+            kicker: Lang.queryJS('shell.worlds.buildKicker'),
+            title: b.name,
+            meta: b.editedAt ? Lang.queryJS('shell.worlds.buildMeta', { when: new Date(b.editedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) }) : '',
+            path: `/build/${encodeURIComponent(b.id)}`
+        } : null)
+    }
+    if(typeof Panels !== 'undefined') Panels.render()
+}
+
+/**
+ * Ask which Minecraft gets a world or a schematic.
+ *
+ * @param {{id: string, label: string, dir: string, version: ?string}[]} folders
+ * @param {Object} first The one picked to begin with.
+ * @param {{title: string, body: string, note: string, save: string}} words
  * @returns {Promise<?{id: string, label: string, dir: string}>} null: the player said no.
  */
-function askWhereToSave(name, version, folders){
+function askWhereToSave(folders, first, words){
     const t = (key, vars) => escapeHtml(Lang.queryJS(`shell.worlds.${key}`, vars))
-    const first = folders.find(f => version && f.version === version) ?? folders.find(f => f.id === 'outside') ?? folders[0]
     const root = document.createElement('div')
     root.className = 'dlg'
     root.hidden = true
     root.innerHTML = `
         <div class="dlg-card is-wide" role="dialog" aria-modal="true" aria-labelledby="saveWorldTitle">
             ${dialogHead('star', t('kicker'))}
-            <h2 id="saveWorldTitle" class="dlg-title">${t('title', { name })}</h2>
-            <p class="dlg-body">${version ? t('bodyVersion', { version }) : t('body')}</p>
+            <h2 id="saveWorldTitle" class="dlg-title">${escapeHtml(words.title)}</h2>
+            <p class="dlg-body">${escapeHtml(words.body)}</p>
             <ul class="dlg-list" role="radiogroup" aria-label="${t('pick')}">
                 ${folders.map(f => `
                     <li><button type="button" class="dlg-row" role="radio" data-folder="${escapeHtml(f.id)}" aria-checked="${f === first}"${f === first ? ' selected' : ''}>
@@ -429,10 +549,10 @@ function askWhereToSave(name, version, folders){
                         <svg class="dlg-row-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
                     </button></li>`).join('')}
             </ul>
-            <p class="dlg-note">${t('note')}</p>
+            <p class="dlg-note">${escapeHtml(words.note)}</p>
             <div class="dlg-actions">
                 <button type="button" data-save="cancel" class="dlg-btn dlg-ghost">${t('cancel')}</button>
-                <button type="button" data-save="go" class="dlg-btn dlg-primary">${t('save')}</button>
+                <button type="button" data-save="go" class="dlg-btn dlg-primary">${escapeHtml(words.save)}</button>
             </div>
         </div>`
     return new Promise(resolve => {
@@ -817,6 +937,11 @@ document.addEventListener('keydown', e => {
         showTab(tab)
     }
 })
+
+// The world last built in, as it was when the launcher closed; the build area corrects it when it opens.
+setTimeout(() => {
+    try { setBuildLast(JSON.parse(localStorage.getItem(BUILD_LAST_KEY) ?? 'null'), false) } catch { /* nothing kept */ }
+}, 0)
 
 loadFeed()
 // Open the Challenges tab in the background so the coin balance shows from the start.

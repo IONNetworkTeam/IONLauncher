@@ -52,6 +52,7 @@ const TitleBar = (() => {
         const el = nav.querySelector(`[data-peek="${tab}"]`)
         if(!el) return
         el.dataset.ready = peek ? 'true' : 'false'
+        el.dataset.path = peek?.path ?? ''
         if(!peek) return
         el.querySelector('.peek-img').src = peek.img
         el.querySelector('.peek-kicker').textContent = peek.kicker
@@ -84,9 +85,9 @@ const TitleBar = (() => {
         const tab = item.dataset.tab || item.dataset.peek
         const view = getCurrentView()
         if(view !== VIEWS.landing && view !== VIEWS.settings) return
-        // A News peek opens the newest post itself.
+        // A News peek opens the newest post itself; any peek can name the page it stands for.
         const path = tab === 'news' && item.dataset.peek && window.ionNewestArticle
-            ? `/blog/${encodeURIComponent(window.ionNewestArticle.slug)}` : undefined
+            ? `/blog/${encodeURIComponent(window.ionNewestArticle.slug)}` : (item.dataset.peek && item.dataset.path) || undefined
         if(getCurrentView() === VIEWS.settings && typeof Workspace !== 'undefined') Workspace.close(tab, path)
         else showTab(tab, path)
     })

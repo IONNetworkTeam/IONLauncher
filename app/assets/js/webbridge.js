@@ -3,10 +3,11 @@
  * Preload for the web tabs: the launcher's side of the website bridge.
  *
  * Runs sandboxed and context-isolated. The page gets `window.ionLauncher`: fire-and-forget calls
- * (`report`, `toast`, `immersive`, `closeLocalWorld`), two that take nothing and answer once the
- * launcher is done (`linkMinecraft`, `play`), and the worlds on this computer (`localWorlds`,
- * `openLocalWorld`, `saveWorld`); the host page (shell.js) checks that a message came from the
- * configured website before acting on it. See docs/website-integration.md.
+ * (`report`, `toast`, `immersive`, `building`, `closeLocalWorld`, `closeDroppedFile`), two that take
+ * nothing and answer once the launcher is done (`linkMinecraft`, `play`), and the worlds and
+ * schematics on this computer (`localWorlds`, `openLocalWorld`, `saveWorld`, `takeDroppedFiles`,
+ * `saveSchematic`); the host page (shell.js) checks that a message came from the configured
+ * website before acting on it. See docs/website-integration.md.
  */
 const { contextBridge, ipcRenderer } = require('electron')
 
@@ -64,6 +65,8 @@ ipcRenderer.on('web:progress', (_e, msg) => {
     try { waiting.onProgress(Number(msg.done) || 0, Number(msg.total) || 0) } catch { /* ignored */ }
 })
 const WORLD_ID = /^[0-9a-f]{24}$/
+// Files arrived for a page that is already open: it asks for them with takeDroppedFiles().
+ipcRenderer.on('web:filesDropped', () => window.dispatchEvent(new Event('ionlauncher:files')))
 
 contextBridge.exposeInMainWorld('ionLauncher', {
     version,
@@ -173,5 +176,47 @@ contextBridge.exposeInMainWorld('ionLauncher', {
             name: typeof world.name === 'string' ? world.name.slice(0, 120) : '',
             mcVersion: typeof world.mcVersion === 'string' ? world.mcVersion.slice(0, 40) : ''
         }, onProgress, { ok: false, reason: 'failed' })
+    },
+    /**
+     * The world the player last built in, for the launcher's "Continue building". Call it when the
+     * library loads or changes; null when there is none.
+     *
+     * @param {?{id: string, name: string, picture: ?string, editedAt: ?number}} world
+     */
+    building(world){
+        if(world == null) return ipcRenderer.sendToHost('web:building', { world: null })
+        if(typeof world !== 'object' || typeof world.id !== 'string' || typeof world.name !== 'string') return
+        ipcRenderer.sendToHost('web:building', { world: {
+            id: world.id.slice(0, 64),
+            name: world.name.slice(0, 80),
+            picture: typeof world.picture === 'string' ? world.picture.slice(0, 1000) : null,
+            editedAt: Number.isFinite(world.editedAt) ? world.editedAt : null
+        } })
+    },
+    /**
+     * The files the player dropped onto the launcher for the build area (schematics), waiting for
+     * a page. Taking them makes them this page's: each address answers until this page goes or
+     * closeDroppedFile(). The window gets an `ionlauncher:files` event when more arrive.
+     *
+     * @returns {Promise<{id: string, name: string, size: number, url: string}[]>}
+     */
+    takeDroppedFiles(){
+        return ask('web:takeDroppedFiles', {}, null, [])
+    },
+    /** @param {string} id From takeDroppedFiles(). */
+    closeDroppedFile(id){
+        if(typeof id === 'string' && WORLD_ID.test(id)) ipcRenderer.sendToHost('web:closeDroppedFile', { file: id })
+    },
+    /**
+     * Save a schematic from the shelf into a Minecraft on this computer. The launcher asks the
+     * player which one, in its own window.
+     *
+     * @param {{url: string, name: string}} file
+     * @param {(done: number, total: number) => void} [onProgress]
+     * @returns {Promise<{ok: true, file: string, folder: 'worldedit'|'litematica'} | {ok: false, reason: 'cancelled'|'busy'|'bad_url'|'expired'|'too_large'|'no_space'|'failed'}>}
+     */
+    saveSchematic(file, onProgress){
+        if(!file || typeof file.url !== 'string' || file.url.length > 2000) return Promise.resolve({ ok: false, reason: 'bad_url' })
+        return ask('web:saveSchematic', { url: file.url, name: typeof file.name === 'string' ? file.name.slice(0, 120) : '' }, onProgress, { ok: false, reason: 'failed' })
     }
 })

@@ -96,6 +96,15 @@ interface IonLauncher {
 	closeLocalWorld(id: string): void;
 	saveWorld(world: { url: string; name: string; mcVersion: string }, onProgress?: (done: number, total: number) => void):
 		Promise<{ ok: true; folder: string } | { ok: false; reason: 'cancelled' | 'busy' | 'bad_url' | 'expired' | 'no_space' | 'too_large' | 'bad_zip' | 'failed' }>;
+
+	/** The world the player last built in, for "Continue building" (see below). */
+	building(world: { id: string; name: string; picture: string | null; editedAt: number | null } | null): void;
+
+	/** Schematics (see "Schematics"). */
+	takeDroppedFiles(): Promise<{ id: string; name: string; size: number; url: string }[]>;
+	closeDroppedFile(id: string): void;
+	saveSchematic(file: { url: string; name: string }, onProgress?: (done: number, total: number) => void):
+		Promise<{ ok: true; file: string; folder: 'worldedit' | 'litematica' } | { ok: false; reason: 'cancelled' | 'busy' | 'bad_url' | 'expired' | 'too_large' | 'no_space' | 'failed' }>;
 }
 ```
 
@@ -175,6 +184,49 @@ launcher asks the player which Minecraft gets it, in its own window, with the re
   new save, links are left out, and a zip with more than 200,000 entries or 16 GB is `too_large`.
 - An existing save is never replaced: the new folder gets a number (`Castle (2)`), and `folder`
   in the answer is the name it got.
+
+## Continue building
+
+`building(world)` tells the launcher which world the player last built in; `null` says there is
+none. Call it when the library loads or changes. The launcher keeps the last value across restarts
+and shows it as the Build tab's hover card and as a page in the Play tab's pager; a click opens
+`/build/<id>`. It forgets it when the site reports a signed-out reader.
+
+`id` must match `[A-Za-z0-9_-]{1,64}`. `picture` is drawn only when it is an absolute https address
+on the website's host or one under its domain; otherwise the launcher uses a picture of its own.
+The launcher learns of a change only while a page of the build area is open.
+
+## Schematics
+
+### Dropped onto the launcher
+
+A `.schem`, `.schematic` or `.litematic` file dropped onto the launcher (not onto a web tab, whose
+page takes its own drops) goes to the build area rather than to the selected release. The launcher
+keeps a copy (up to 64 MB a file, 20 files a drop), shows the Build tab, and waits for a page:
+
+- `takeDroppedFiles()` answers with the files waiting and makes them that page's own. Call it when
+  the library opens.
+- The window gets an `ionlauncher:files` event (no detail) when files arrive while a page is open;
+  call `takeDroppedFiles()` then.
+
+Each file's `url` is `ionworld://local/<token>/<name>`, answered like a packed world (ranges, the
+website's origin only) with `Content-Type: application/octet-stream`, from the moment a page has
+taken it until `closeDroppedFile(id)`, the tab's next document, or the launcher's exit. Files no page
+takes are let go after ten minutes. `name` is the file's own name: text from outside.
+
+### From the shelf
+
+`saveSchematic({url, name})` downloads a schematic into a Minecraft on this computer. The launcher
+asks the player which one, in its own window, and writes the file to that game folder's
+`config/worldedit/schematics/`, or to `schematics/` (Litematica) when that folder is there and
+WorldEdit's is not; `folder` in the answer says which.
+
+- `url` must be on the website's host or one under its domain, over https (http only for a site on
+  localhost), with the path `/media/build/schematic/<16-128 characters>/<name>.schem` (or
+  `.schematic`) and no query. Anything else: `bad_url`. Redirects are not followed.
+- 403, 404 and 410 answer `expired`; a file past 64 MB, `too_large`.
+- The file is named after `name`, with blanks as dashes and the link's extension. A file that is
+  there is never replaced: `castle.schem` becomes `castle-2.schem`, and `file` is the name it got.
 
 ## The Play tab feed
 

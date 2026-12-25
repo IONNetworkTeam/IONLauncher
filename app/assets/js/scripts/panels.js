@@ -72,14 +72,23 @@ const Panels = (() => {
     }
 
     /**
-     * Today's challenges and the launcher news (the approved join news batch's launcher items, from
-     * the feed: `window.ionLauncherNews`) take turns in one spot. The pages share a grid cell, so the
+     * Today's challenges, the world the player last built in and the launcher news (the approved join
+     * news batch's launcher items, from the feed: `window.ionLauncherNews`) take turns in one spot. The pages share a grid cell, so the
      * panel keeps the tallest page's height and nothing below it moves. The dots show there is more
      * and jump to a page; the pager turns on its own and holds still while the pointer is over it.
      */
     function pager(rows, head){
         const pages = []
         if(rows) pages.push({ head, body: rows })
+        // The world the player last built in (shell.js keeps what the website's build area reported).
+        const built = window.ionBuildLast
+        if(built){
+            pages.push({ head: t('continueBuilding'), body: `<button class="bl-item" data-tab-link="build" data-tab-path="/build/${encodeURIComponent(built.id)}">
+                ${built.picture ? `<img class="bl-img" src="${escapeHtml(built.picture)}" alt="">` : ''}
+                <span class="bl-main"><b class="nw-title">${escapeHtml(built.name)}</b>${built.editedAt ? `<span class="nw-body">${t('builtWhen', { when: new Date(built.editedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) })}</span>` : ''}</span>
+                <span class="bl-go">${t('builtOpen')}</span>
+            </button>` })
+        }
         for(const item of window.ionLauncherNews?.items ?? []){
             if(typeof item?.title !== 'string' || !item.title) continue
             pages.push({ head: t('launcherNews'), body: `<div class="nw-item"><b class="nw-title">${escapeHtml(item.title)}</b>${item.body ? `<p class="nw-body">${escapeHtml(item.body)}</p>` : ''}</div>` })

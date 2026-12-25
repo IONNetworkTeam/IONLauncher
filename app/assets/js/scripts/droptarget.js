@@ -10,6 +10,7 @@
  * open the window takes no drops.
  */
 const DropInstall = require('./assets/js/dropinstall')
+const WorldShareNames = require('./assets/js/worldshare')
 
 const loggerDrop = LoggerUtil.getLogger('DropTarget')
 
@@ -313,9 +314,17 @@ const DropTarget = (() => {
         // A dialog's own drop zone took it.
         if(e.defaultPrevented) return
         e.preventDefault()
+        // Schematics are the build area's (shell.js): they belong to no release.
+        const all = Array.from(e.dataTransfer.files)
+        const schematics = all.filter(f => WorldShareNames.isSchematicName(f.name))
+        const files = all.filter(f => !schematics.includes(f))
+        if(schematics.length && !otherDialogOpen() && typeof offerToBuildArea === 'function'){
+            const paths = schematics.map(f => webUtils.getPathForFile(f)).filter(Boolean)
+            if(paths.length) offerToBuildArea(paths).catch(err => loggerDrop.warn('Could not hand the schematics to the build area.', err))
+        }
         const id = currentRelease()
-        if(id == null || busy) return
-        handleDrop(id, Array.from(e.dataTransfer.files))
+        if(id == null || busy || files.length === 0) return
+        handleDrop(id, files)
     })
 
     window.addEventListener('blur', () => { if(depth > 0) hideVeil() })
