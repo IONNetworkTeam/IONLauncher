@@ -51,3 +51,22 @@ test('sees a game holding its log open', { skip: process.platform !== 'linux' },
         await fs.remove(dir)
     }
 })
+
+test('sees a game that uses any of several folders', { skip: process.platform !== 'linux' }, async () => {
+    // As LabyMod runs: --gameDir names an overlay, not the shared folder.
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'iongame-'))
+    const java = path.join(dir, 'java')
+    const overlay = path.join(dir, 'overlay')
+    await fs.symlink(process.execPath, java)
+    const child = spawn(java, ['-e', 'setTimeout(() => {}, 30000)', '--', '--gameDir', overlay], { cwd: os.tmpdir(), stdio: 'ignore' })
+    try {
+        await new Promise(r => setTimeout(r, 300))
+        GameProcess.clearCache()
+        assert.equal(await GameProcess.isAnyInUse([path.join(dir, 'shared')]), false)
+        assert.equal(await GameProcess.isAnyInUse([path.join(dir, 'shared'), overlay]), true)
+    } finally {
+        child.kill()
+        GameProcess.clearCache()
+        await fs.remove(dir)
+    }
+})

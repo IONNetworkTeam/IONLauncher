@@ -148,6 +148,21 @@ async function isLogHeld(gameDir){
     return false
 }
 
+/**
+ * Whether a running Minecraft uses any of these folders, by its command line or by its log.
+ *
+ * @param {string[]} dirs
+ * @returns {Promise<boolean>}
+ */
+async function isAnyInUse(dirs){
+    for(const dir of dirs){
+        if(await isInUse(dir) || await isLogHeld(dir)){
+            return true
+        }
+    }
+    return false
+}
+
 async function linuxFileHeld(file){
     const target = path.resolve(file)
     let pids
@@ -206,4 +221,4 @@ function clearCache(){
     cache = null
 }
 
-module.exports = { dirsInUse, isInUse, isLogHeld, gameDirFromCommandLine, clearCache }
+module.exports = { dirsInUse, isInUse, isLogHeld, isAnyInUse, gameDirFromCommandLine, clearCache }

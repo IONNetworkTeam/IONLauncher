@@ -7,7 +7,7 @@
  *
  * Laby Launcher keeps a data folder with `instances.json` (the player's profiles) and one folder
  * per profile. Profiles share `<.minecraft>/labymod-neo/addons` by default; only those with addon
- * sharing switched off use `instances/<uid>/addons` (see addonsDirOf). The addon goes into every LabyMod profile whose Minecraft
+ * sharing switched off use `instances/<uid>/addons` (see labylauncher.js). The addon goes into every LabyMod profile whose Minecraft
  * version it supports (its `addon.json` says which). Older setups without Laby Launcher's data
  * folder use one shared `<.minecraft>/labymod-neo/addons`, which is used as a fallback.
  *
@@ -26,90 +26,13 @@ const os     = require('os')
 const path   = require('path')
 
 const ExternalMC = require('./externalmc')
+const { labyDataCandidates, findLabyLauncher } = require('./labylauncher')
 
 const REPO = 'Juli0q/IONClientMod'
 const NAMESPACE = 'ionclient'
 const ASSET_PATTERN = /^ionclient-.+-labymod\.jar$/i
 /** The name ION installs the addon under. */
 const ADDON_FILE = 'ionnetwork-ionclient.jar'
-
-/**
- * Where Laby Launcher may keep its data. Linux is confirmed for the Flatpak (its XDG data home);
- * the native Linux, Windows and macOS folders follow the same naming and are only used when they
- * hold an `instances.json`.
- */
-function labyDataCandidates(home = os.homedir(), env = process.env, platform = process.platform){
-    switch(platform){
-        case 'win32':
-            return [
-                path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'LabyMod'),
-                path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'LabyMod')
-            ]
-        case 'darwin':
-            return [path.join(home, 'Library', 'Application Support', 'LabyMod')]
-        default:
-            return [
-                path.join(home, '.var', 'app', 'net.labymod.LabyMod', 'data', 'LabyMod'),
-                path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'LabyMod')
-            ]
-    }
-}
-
-/** Minecraft's default game folder, which Laby Launcher uses unless told otherwise. */
-function defaultGameDir(home, env, platform){
-    switch(platform){
-        case 'win32':
-            return path.join(env.APPDATA || path.join(home, 'AppData', 'Roaming'), '.minecraft')
-        case 'darwin':
-            return path.join(home, 'Library', 'Application Support', 'minecraft')
-        default:
-            return path.join(home, '.minecraft')
-    }
-}
-
-/**
- * Where LabyMod reads a profile's addons, as Laby Launcher decides it: a profile that doesn't
- * share addons (and has no folder of its own) keeps them in `instances/<uid>/addons`; every other
- * one reads `<game folder>/labymod-neo/addons`. Addon sharing is on unless switched off, so that
- * shared folder is the usual case.
- */
-function addonsDirOf(instance, dataDir, gameDir){
-    const ownAddons = instance.addonsInInstanceDir === true
-        || (!instance.separateGameDirectory && instance.shareAddons === false)
-    if(ownAddons) return path.join(dataDir, 'instances', instance.uid, 'addons')
-    const dir = typeof instance.gameDirectory === 'string' && instance.gameDirectory !== '' ? instance.gameDirectory : gameDir
-    return path.join(dir, 'labymod-neo', 'addons')
-}
-
-/**
- * The LabyMod profiles of a Laby Launcher data folder, or null when it isn't one.
- *
- * @returns {Promise<{id: string, name: string, minecraftVersion: string|null, addonsDir: string}[]|null>}
- */
-async function readInstances(dataDir, { home = os.homedir(), env = process.env, platform = process.platform } = {}){
-    let index
-    try {
-        index = JSON.parse(await fs.readFile(path.join(dataDir, 'instances.json'), 'utf8'))
-    } catch {
-        return null
-    }
-    if(!Array.isArray(index?.instances)) return null
-    let gameDir = defaultGameDir(home, env, platform)
-    try {
-        const config = JSON.parse(await fs.readFile(path.join(dataDir, 'launcher-config.json'), 'utf8'))
-        if(typeof config?.gameDirectory === 'string' && config.gameDirectory !== '') gameDir = config.gameDirectory
-    } catch {
-        // No launcher config: Laby Launcher uses the default folder too.
-    }
-    return index.instances
-        .filter(i => i?.type === 'labymod' && typeof i.uid === 'string' && /^[A-Za-z0-9-]+$/.test(i.uid))
-        .map(i => ({
-            id: i.uid,
-            name: typeof i.name === 'string' ? i.name : i.uid,
-            minecraftVersion: (i.components || []).find(c => c?.uid === 'net.minecraft')?.version ?? null,
-            addonsDir: addonsDirOf(i, dataDir, gameDir)
-        }))
-}
 
 /**
  * LabyMod on this computer: Laby Launcher's data folder and its LabyMod profiles, or the shared
@@ -119,9 +42,12 @@ async function readInstances(dataDir, { home = os.homedir(), env = process.env, 
  * @returns {Promise<{dataDir: string, instances: Object[]}|null>}
  */
 async function findLabyMod({ home = os.homedir(), env = process.env, platform = process.platform } = {}){
-    for(const dataDir of labyDataCandidates(home, env, platform)){
-        const instances = await readInstances(dataDir, { home, env, platform })
-        if(instances != null) return { dataDir, instances }
+    const launcher = await findLabyLauncher({ home, env, platform })
+    if(launcher != null){
+        return {
+            dataDir: launcher.dataDir,
+            instances: launcher.profiles.map(({ id, name, minecraftVersion, addonsDir }) => ({ id, name, minecraftVersion, addonsDir }))
+        }
     }
     for(const minecraftDir of ExternalMC.vanillaCandidates(home)){
         const labyDir = path.join(minecraftDir, 'labymod-neo')

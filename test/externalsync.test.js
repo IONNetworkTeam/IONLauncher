@@ -352,3 +352,108 @@ test('maps a data version to the newest release at or below it', () => {
     assert.equal(mc.minecraftForDataVersion(0), null)
     assert.equal(mc.minecraftForDataVersion(Number.NaN), null)
 })
+
+// LabyMod
+
+/** A home with Laby Launcher's Flatpak data folder and a .minecraft its profiles share. */
+async function labyHome(instances){
+    const home = path.join(root, 'laby-home')
+    const data = path.join(home, '.var', 'app', 'net.labymod.LabyMod', 'data', 'LabyMod')
+    const minecraft = path.join(home, '.minecraft')
+    await fs.outputJson(path.join(data, 'instances.json'), {
+        formatVersion: 1,
+        instances: instances.map(i => ({ type: 'labymod', name: i.uid, components: [{ uid: 'net.minecraft', version: '1.21.1' }], ...i }))
+    })
+    await fs.outputFile(path.join(minecraft, 'options.txt'), OPTIONS_1_21.replace('fov:0.0', 'fov:42.0'))
+    return { home, data, minecraft, profile: uid => path.join(data, 'instances', uid), own: uid => path.join(minecraft, 'labymod-neo', 'instances', uid) }
+}
+
+const LINUX_ONLY = { skip: process.platform !== 'linux' }
+
+test('a LabyMod profile is known by its own path and plays in the shared game folder', LINUX_ONLY, async () => {
+    const laby = await labyHome([
+        { uid: 'pvp' },
+        { uid: 'latest', isDefault: true, components: [{ uid: 'net.minecraft', version: 'latest-release' }] },
+        { uid: 'own', separateGameDirectory: true, gameDirectory: path.join(root, 'own-game') },
+        { uid: 'plain', type: 'vanilla' }
+    ])
+    assert.deepEqual((await ExternalMC.listLabyProfiles(laby.home)).map(p => [p.name, p.path, p.gameDir, p.minecraftVersion]), [
+        ['latest', laby.profile('latest'), laby.minecraft, null],
+        ['own', laby.profile('own'), path.join(root, 'own-game'), '1.21.1'],
+        ['pvp', laby.profile('pvp'), laby.minecraft, '1.21.1']
+    ])
+
+    const pvp = await ExternalMC.participantFor({ path: laby.profile('pvp'), direction: 'both' }, laby.home)
+    assert.equal(pvp.id, ExternalMC.participantId(laby.profile('pvp')))
+    assert.equal(pvp.dir, laby.minecraft)
+    assert.equal(pvp.configDir, path.join(laby.own('pvp'), 'config'))
+    assert.deepEqual([pvp.readFrom, pvp.writeTo, pvp.minecraftVersion, pvp.hasShaderLoader], [true, true, '1.21.1', false])
+
+    // The default profile runs in the game folder itself; its version is what last wrote options.txt.
+    const latest = await ExternalMC.participantFor({ path: laby.profile('latest'), direction: 'both' }, laby.home)
+    assert.equal(latest.configDir, path.join(laby.minecraft, 'config'))
+    assert.equal(latest.minecraftVersion, '1.21.1')
+
+    assert.equal(await ExternalMC.participantFor({ path: laby.profile('own'), direction: 'both' }, laby.home), null, 'its game folder does not exist')
+    assert.equal(await ExternalMC.participantFor({ path: laby.profile('deleted'), direction: 'both' }, laby.home), null)
+})
+
+test('a running LabyMod counts for every pairing that shares its options.txt', LINUX_ONLY, async () => {
+    const laby = await labyHome([{ uid: 'pvp' }, { uid: 'other' }, { uid: 'own', separateGameDirectory: true, gameDirectory: path.join(root, 'own-game') }])
+    const shared = [laby.minecraft, ...['pvp', 'other'].flatMap(uid => [path.join(laby.profile(uid), 'overlay'), laby.own(uid)])]
+    for(const choice of [laby.minecraft, laby.profile('pvp')]){
+        assert.deepEqual((await ExternalMC.participantFor({ path: choice, direction: 'both' }, laby.home)).runDirs, shared)
+    }
+    await fs.ensureDir(path.join(root, 'own-game'))
+    assert.deepEqual((await ExternalMC.participantFor({ path: laby.profile('own'), direction: 'both' }, laby.home)).runDirs, [path.join(root, 'own-game')])
+})
+
+test('settings and packs travel to and from a LabyMod profile, each file where LabyMod keeps it', LINUX_ONLY, async () => {
+    const laby = await labyHome([{ uid: 'pvp' }])
+    const iris = path.join(laby.own('pvp'), 'config', 'iris.properties')
+    const kept = path.join(laby.profile('pvp'), 'kept', 'optionsof.txt')
+    await fs.outputFile(iris, 'maxShadowRenderDistance=8\n')
+    await fs.outputFile(kept, 'ofFogType:1\n')
+    // Belongs to vanilla Minecraft, not to the profile.
+    await fs.outputFile(path.join(laby.minecraft, 'config', 'iris.properties'), 'maxShadowRenderDistance=99\n')
+    await writeOptions(PACK, OPTIONS_1_21)
+    await fs.outputFile(path.join(gameDir(PACK), 'config', 'iris.properties'), 'maxShadowRenderDistance=32\n')
+    await fs.outputFile(path.join(gameDir(PACK), 'optionsof.txt'), 'ofFogType:3\n')
+    const participant = await ExternalMC.participantFor({ path: laby.profile('pvp'), direction: 'both' }, laby.home)
+    assert.equal(participant.hasShaderLoader, true)
+    await makePack(participant, 'Laby.zip')
+    await makePack(PACK, 'Ion.zip')
+
+    await sync.reconcile([PACK, participant])
+    assert.equal((await readEntries(PACK)).fov, '42.0')
+    assert.equal(await fs.readFile(path.join(gameDir(PACK), 'config', 'iris.properties'), 'utf8'), 'maxShadowRenderDistance=8\n')
+    assert.equal(await fs.readFile(path.join(gameDir(PACK), 'optionsof.txt'), 'utf8'), 'ofFogType:1\n')
+    assert.equal(await hasPack(PACK, 'Laby.zip'), true)
+    assert.equal(await hasPack(participant, 'Ion.zip'), true)
+
+    await writeOptions(PACK, (await fs.readFile(path.join(gameDir(PACK), 'options.txt'), 'utf8')).replace('fov:42.0', 'fov:5.0'))
+    await fs.outputFile(path.join(gameDir(PACK), 'config', 'iris.properties'), 'maxShadowRenderDistance=16\n')
+    await fs.outputFile(path.join(gameDir(PACK), 'optionsof.txt'), 'ofFogType:2\n')
+    await sync.reconcile([PACK, participant], PACK)
+    assert.equal((await readEntries(participant)).fov, '5.0')
+    assert.equal(await fs.readFile(iris, 'utf8'), 'maxShadowRenderDistance=16\n')
+    assert.equal(await fs.readFile(kept, 'utf8'), 'ofFogType:2\n')
+    assert.equal(await fs.pathExists(path.join(laby.minecraft, 'optionsof.txt')), false)
+    assert.equal(await fs.readFile(path.join(laby.minecraft, 'config', 'iris.properties'), 'utf8'), 'maxShadowRenderDistance=99\n')
+})
+
+test('onboarding lists the LabyMod profiles that were played', LINUX_ONLY, async () => {
+    // Laby Launcher notes the end of a session a moment before options.txt is on disk.
+    const ended = Date.now() - 500
+    const laby = await labyHome([{ uid: 'pvp', lastPlayedAt: 5, analytics: { sessions: [{ endTime: ended }] } }, { uid: 'never' }])
+    const saved = process.env.XDG_DATA_HOME
+    delete process.env.XDG_DATA_HOME
+    try {
+        assert.deepEqual((await ExternalMC.findSources(laby.home)).map(s => [s.kind, s.name, s.launcher, s.path]), [
+            ['laby', 'pvp', 'LabyMod', laby.profile('pvp')],
+            ['vanilla', '.minecraft', null, laby.minecraft]
+        ])
+    } finally {
+        if(saved != null) process.env.XDG_DATA_HOME = saved
+    }
+})

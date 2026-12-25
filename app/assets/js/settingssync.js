@@ -14,8 +14,8 @@
  * See docs/superpowers/specs for the design.
  *
  * Besides the launcher's own instances, one folder outside the launcher can take part: a vanilla
- * .minecraft folder or a Prism Launcher / MultiMC instance (see externalmc.js). It joins as a
- * participant with its own `dir` and a direction: `readFrom` lets its changes into the store,
+ * .minecraft folder, a Prism Launcher / MultiMC instance or a LabyMod profile (see externalmc.js).
+ * It joins as a participant with its own `dir` and a direction: `readFrom` lets its changes into the store,
  * `writeTo` lets the store write into it.
  *
  * Hardening:
@@ -344,7 +344,17 @@ class SettingsSync {
         return server.dir != null ? server.dir : path.join(this.instanceDir, server.id)
     }
 
+    /**
+     * Where a participant keeps a settings file: in its game directory, unless it says otherwise
+     * for that file (`files`) or for the whole config folder (`configDir`), as LabyMod does.
+     */
     instanceFile(server, name){
+        if(server.files != null && server.files[name] != null){
+            return server.files[name]
+        }
+        if(server.configDir != null && name.startsWith('config/')){
+            return path.join(server.configDir, name.slice('config/'.length))
+        }
         return path.join(this.gameDir(server), name)
     }
 
@@ -1390,9 +1400,10 @@ async function participants(distro, opts = { detect: true }){
                 s.running = true
             }
         }
-        // Prism Launcher does not name the game folder on the command line; on macOS and Windows
-        // a game holding its log open gives it away.
-        if(external != null && external.running !== true && await GameProcess.isLogHeld(external.dir)){
+        // LabyMod runs in a folder of its own, not in the game folder it shares. Prism Launcher does
+        // not name the game folder on the command line; on macOS and Windows a game holding its
+        // log open gives it away.
+        if(external != null && external.running !== true && await GameProcess.isAnyInUse(external.runDirs)){
             external.running = true
         }
     }

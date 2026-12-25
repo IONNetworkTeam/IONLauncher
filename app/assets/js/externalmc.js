@@ -1,6 +1,7 @@
 /**
  * Minecraft installations outside the launcher that settings sync can pair with: the vanilla
- * .minecraft folder of the official launcher, or an instance of Prism Launcher or MultiMC.
+ * .minecraft folder of the official launcher, an instance of Prism Launcher or MultiMC, or a
+ * LabyMod profile of Laby Launcher (labylauncher.js).
  *
  * Options and packs travel in the direction the player picks:
  * - `import` (default): from that folder into the launcher's modpacks, never back,
@@ -15,10 +16,13 @@ const fs     = require('fs-extra')
 const os     = require('os')
 const path   = require('path')
 
+const LabyLauncher = require('./labylauncher')
 const mc = require('./mcoptions')
 
 const DIRECTIONS = ['import', 'both', 'export']
 const DEFAULT_DIRECTION = 'import'
+/** How far apart a game's last options.txt write and the end of its session may be. */
+const SESSION_END_SLACK_MS = 60000
 
 /**
  * Where the official launcher keeps .minecraft, most likely first.
@@ -270,12 +274,40 @@ async function listMmcInstances(home = os.homedir()){
     return found.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** The release a LabyMod profile names, or null when it follows the latest one. */
+function labyMinecraftVersion(profile){
+    return /^\d/.test(profile.minecraftVersion ?? '') ? profile.minecraftVersion : null
+}
+
+async function labyIconFile(profile){
+    return profile.iconFile != null && await fs.pathExists(profile.iconFile) ? profile.iconFile : null
+}
+
+/**
+ * List the LabyMod profiles of Laby Launcher on this computer. Their `path` names the profile
+ * rather than the game folder, as several profiles usually share .minecraft.
+ *
+ * @returns {Promise<Array<{name: string, path: string, gameDir: string, minecraftVersion: string|null, icon: string|null, lastPlayed: number}>>}
+ */
+async function listLabyProfiles(home = os.homedir()){
+    const launcher = await LabyLauncher.findLabyLauncher({ home })
+    const found = await Promise.all((launcher?.profiles ?? []).map(async profile => ({
+        name: profile.name,
+        path: profile.path,
+        gameDir: profile.gameDir,
+        minecraftVersion: labyMinecraftVersion(profile),
+        icon: await labyIconFile(profile),
+        lastPlayed: profile.lastPlayed
+    })))
+    return found.sort((a, b) => a.name.localeCompare(b.name))
+}
+
 /**
  * Work out what a folder the player picked is: a Prism / MultiMC instance (or the game folder
- * inside one) or a plain game folder such as vanilla .minecraft.
+ * inside one), a LabyMod profile, or a plain game folder such as vanilla .minecraft.
  *
  * @param {string} folder
- * @returns {Promise<{kind: 'mmc'|'vanilla', gameDir: string, name: string, minecraftVersion: string|null, icon: string|null, exists: boolean}>}
+ * @returns {Promise<{kind: 'mmc'|'laby'|'vanilla', gameDir: string, name: string, minecraftVersion: string|null, icon: string|null, exists: boolean, profile?: Object}>}
  */
 async function resolveFolder(folder, home = os.homedir()){
     const dir = path.resolve(folder)
@@ -295,6 +327,18 @@ async function resolveFolder(folder, home = os.homedir()){
             minecraftVersion: await mmcMinecraftVersion(instanceDir) || await optionsMinecraftVersion(gameDir),
             icon: await iconsDirFor(instanceDir, home).then(({ iconsDir, prism }) => mmcIconFile(iconsDir, info?.iconKey, prism)),
             exists: await fs.pathExists(gameDir)
+        }
+    }
+    const profile = await LabyLauncher.profileAt(dir, { home })
+    if(profile != null){
+        return {
+            kind: 'laby',
+            gameDir: profile.gameDir,
+            name: profile.name,
+            minecraftVersion: labyMinecraftVersion(profile) || await optionsMinecraftVersion(profile.gameDir),
+            icon: await labyIconFile(profile),
+            exists: await fs.pathExists(profile.gameDir),
+            profile
         }
     }
     return {
@@ -325,7 +369,9 @@ async function countPacks(dir){
  * What the onboarding shows about a folder: its version, its packs and when it was last played.
  * Null when the game was never started there (no options.txt), as there is nothing to bring over.
  *
- * @param {{kind: 'mmc'|'vanilla', path: string, gameDir: string, name: string, launcher: string|null, minecraftVersion: string|null, icon: string|null}} source
+ * `lastPlayed` is only given by sources that know it better than their options.txt does.
+ *
+ * @param {{kind: 'mmc'|'laby'|'vanilla', path: string, gameDir: string, name: string, launcher: string|null, minecraftVersion: string|null, icon: string|null}} source
  */
 async function withDetails(source){
     let stat
@@ -339,15 +385,16 @@ async function withDetails(source){
         minecraftVersion: source.minecraftVersion || await optionsMinecraftVersion(source.gameDir),
         resourcePacks: await countPacks(path.join(source.gameDir, 'resourcepacks')),
         shaderPacks: await countPacks(path.join(source.gameDir, 'shaderpacks')),
-        lastPlayed: stat.mtimeMs
+        lastPlayed: source.lastPlayed ?? stat.mtimeMs
     }
 }
 
 /**
  * Every Minecraft on this computer that has been played and could be paired: the official
- * launcher's folder and each Prism / MultiMC instance, most recently played first.
+ * launcher's folder, each Prism / MultiMC instance and each LabyMod profile, most recently played
+ * first.
  *
- * @returns {Promise<Array<{kind: 'mmc'|'vanilla', path: string, gameDir: string, name: string, launcher: string|null, minecraftVersion: string|null, icon: string|null, resourcePacks: number, shaderPacks: number, lastPlayed: number}>>}
+ * @returns {Promise<Array<{kind: 'mmc'|'laby'|'vanilla', path: string, gameDir: string, name: string, launcher: string|null, minecraftVersion: string|null, icon: string|null, resourcePacks: number, shaderPacks: number, lastPlayed: number}>>}
  */
 async function findSources(home = os.homedir()){
     const candidates = []
@@ -358,7 +405,21 @@ async function findSources(home = os.homedir()){
     for(const inst of await listMmcInstances(home)){
         candidates.push({ kind: 'mmc', path: inst.path, gameDir: await mmcGameDir(inst.path), name: inst.name, launcher: inst.launcher, minecraftVersion: inst.minecraftVersion, icon: inst.icon })
     }
+    for(const profile of await listLabyProfiles(home)){
+        // Its options.txt is usually shared, so only the profile itself knows whether it was played.
+        if(profile.lastPlayed > 0){
+            candidates.push({ kind: 'laby', launcher: 'LabyMod', ...profile })
+        }
+    }
     const found = (await Promise.all(candidates.map(withDetails))).filter(s => s != null)
+    // An options.txt last written as a LabyMod session ended was written by LabyMod, not by the
+    // official launcher's game in the same folder: list the profile first then.
+    for(const laby of found.filter(s => s.kind === 'laby')){
+        const shared = found.find(s => s.kind === 'vanilla' && path.resolve(s.gameDir) === path.resolve(laby.gameDir))
+        if(shared != null && Math.abs(shared.lastPlayed - laby.lastPlayed) < SESSION_END_SLACK_MS){
+            laby.lastPlayed = Math.max(laby.lastPlayed, shared.lastPlayed + 1)
+        }
+    }
     return found.sort((a, b) => b.lastPlayed - a.lastPlayed)
 }
 
@@ -368,7 +429,7 @@ async function findSources(home = os.homedir()){
  */
 async function describeFolder(folder, home = os.homedir()){
     const info = await resolveFolder(folder, home)
-    const source = { kind: info.kind, path: path.resolve(folder), gameDir: info.gameDir, name: info.name, launcher: null, minecraftVersion: info.minecraftVersion, icon: info.icon }
+    const source = { kind: info.kind, path: path.resolve(folder), gameDir: info.gameDir, name: info.name, launcher: info.kind === 'laby' ? 'LabyMod' : null, minecraftVersion: info.minecraftVersion, icon: info.icon }
     return await withDetails(source) ?? { ...source, resourcePacks: 0, shaderPacks: 0, lastPlayed: 0 }
 }
 
@@ -385,37 +446,96 @@ function normalizeDirection(direction){
 }
 
 /**
- * Whether a game folder runs shaders: a loader among its mods, or the settings OptiFine, Iris or
- * Oculus leave behind.
+ * Whether a game runs shaders: a loader among its mods, or the settings OptiFine, Iris or Oculus
+ * leave behind.
+ *
+ * @param {string} gameDir
+ * @param {string} [configDir] Its config folder, when that is somewhere else.
+ * @param {string[]} [modsDirs] Its mods folders, when they are somewhere else.
  */
-async function hasShaderLoader(gameDir){
-    try {
-        if((await fs.readdir(path.join(gameDir, 'mods'))).some(f => /\.jar$/i.test(f) && /optifine|iris|oculus|angelica/i.test(f))){
-            return true
+async function hasShaderLoader(gameDir, configDir = path.join(gameDir, 'config'), modsDirs = [path.join(gameDir, 'mods')]){
+    for(const dir of modsDirs){
+        try {
+            if((await fs.readdir(dir)).some(f => /\.jar$/i.test(f) && /optifine|iris|oculus|angelica/i.test(f))){
+                return true
+            }
+        } catch {
+            // No mods folder.
         }
-    } catch {
-        // No mods folder.
     }
-    for(const marker of ['optionsshaders.txt', path.join('config', 'iris.properties'), path.join('config', 'oculus.properties')]){
-        if(await fs.pathExists(path.join(gameDir, marker))){
+    for(const marker of [path.join(gameDir, 'optionsshaders.txt'), path.join(configDir, 'iris.properties'), path.join(configDir, 'oculus.properties')]){
+        if(await fs.pathExists(marker)){
             return true
         }
     }
     return false
 }
 
+/** Settings files in the game folder that Laby Launcher sets aside when only the overlay had them. */
+const KEPT_FILES = ['optionsof.txt', 'optionsshaders.txt']
+
+/**
+ * Where a LabyMod profile keeps what settings sync looks for outside its game folder.
+ *
+ * @param {Object} profile See labylauncher.js.
+ * @returns {Promise<{configDir: string, files: Object<string, string>, hasShaderLoader: boolean}>}
+ */
+async function labyFiles(profile){
+    const files = {}
+    if(profile.keptDir != null){
+        for(const name of KEPT_FILES){
+            const kept = path.join(profile.keptDir, name)
+            // Laby Launcher prefers the game folder's file when both exist.
+            if(!await fs.pathExists(path.join(profile.gameDir, name)) && await fs.pathExists(kept)){
+                files[name] = kept
+            }
+        }
+    }
+    const configDir = path.join(profile.privateDir, 'config')
+    const modsDirs = [path.join(profile.privateDir, 'mods'), profile.addonsDir]
+    const version = labyMinecraftVersion(profile)
+    if(profile.loader != null && version != null){
+        const loader = profile.loader === 'neoforged' ? 'neoforge' : profile.loader
+        modsDirs.push(...profile.loaderDirs.map(dir => path.join(dir, loader, version, 'mods')))
+    }
+    return {
+        configDir,
+        files,
+        hasShaderLoader: files['optionsshaders.txt'] != null || await hasShaderLoader(profile.gameDir, configDir, modsDirs)
+    }
+}
+
+/**
+ * Every folder a game could be running in that uses a game folder's options.txt: the folder
+ * itself, and those of the LabyMod profiles that share it. LabyMod starts in a folder of its own
+ * and logs to another one, so the shared folder alone looks unused while it runs.
+ */
+async function foldersUsing(gameDir, home){
+    const dirs = [gameDir]
+    const launcher = await LabyLauncher.findLabyLauncher({ home })
+    for(const profile of launcher?.profiles ?? []){
+        if(profile.overlayDir != null && path.resolve(profile.gameDir) === path.resolve(gameDir)){
+            dirs.push(profile.overlayDir, profile.privateDir)
+        }
+    }
+    return dirs
+}
+
 /**
  * Turn the player's choice into a settings sync participant.
  *
+ * `configDir` and `files` say where settings files are that are not in `dir`; `runDirs` are the
+ * folders to check for a running game.
+ *
  * @param {{path: string, direction: string}} choice
- * @returns {Promise<{id: string, dir: string, minecraftVersion: string|null, external: true, readFrom: boolean, writeTo: boolean}|null>}
+ * @returns {Promise<{id: string, dir: string, configDir?: string, files?: Object<string, string>, runDirs: string[], minecraftVersion: string|null, external: true, readFrom: boolean, writeTo: boolean}|null>}
  *          Null when nothing is chosen or the folder is gone.
  */
-async function participantFor(choice){
+async function participantFor(choice, home = os.homedir()){
     if(choice == null || !choice.path){
         return null
     }
-    const resolved = await resolveFolder(choice.path)
+    const resolved = await resolveFolder(choice.path, home)
     if(!resolved.exists){
         return null
     }
@@ -424,7 +544,10 @@ async function participantFor(choice){
         id: participantId(choice.path),
         dir: resolved.gameDir,
         minecraftVersion: resolved.minecraftVersion,
-        hasShaderLoader: await hasShaderLoader(resolved.gameDir),
+        ...(resolved.profile != null
+            ? await labyFiles(resolved.profile)
+            : { hasShaderLoader: await hasShaderLoader(resolved.gameDir) }),
+        runDirs: await foldersUsing(resolved.gameDir, home),
         external: true,
         readFrom: direction !== 'export',
         writeTo: direction !== 'import'
@@ -438,6 +561,7 @@ module.exports = {
     BUILTIN_ICONS,
     findVanillaDir,
     listMmcInstances,
+    listLabyProfiles,
     findSources,
     describeFolder,
     resolveFolder,

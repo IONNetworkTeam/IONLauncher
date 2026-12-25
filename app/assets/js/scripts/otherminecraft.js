@@ -17,6 +17,7 @@ const OtherMinecraft = (() => {
     const ICONS = {
         vanilla: '<svg viewBox="0 0 24 24"><path d="M12 2.5l8.5 4.8-8.5 4.8-8.5-4.8z" fill="#7cc451"/><path d="M3.5 7.3l8.5 4.8v9.4l-8.5-4.8z" fill="#8b5a33"/><path d="M20.5 7.3l-8.5 4.8v9.4l8.5-4.8z" fill="#6b4426"/><path d="M3.5 7.3l8.5 4.8v2.6l-8.5-4.8z" fill="#5fa83c"/><path d="M20.5 7.3l-8.5 4.8v2.6l8.5-4.8z" fill="#4b8a2e"/></svg>',
         mmc: '<svg viewBox="0 0 24 24" fill="none" stroke-linejoin="round" stroke-width="1.7"><path d="M12 3.5l8.5 15h-17z" stroke="rgba(255,255,255,.85)"/><path d="M12 3.5v15" stroke="#5EDEF2"/><path d="M12 11l8.5 7.5" stroke="#976AE6"/><path d="M12 11l-8.5 7.5" stroke="#669DF1"/></svg>',
+        laby: '<svg viewBox="0 0 24 24" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" stroke="rgba(255,255,255,.85)"/><path d="M10 8.5v7h4.5" stroke="#5EDEF2"/></svg>',
         folder: '<svg viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,.8)" stroke-width="1.7" stroke-linejoin="round"><path d="M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg>'
     }
 
@@ -53,7 +54,7 @@ const OtherMinecraft = (() => {
         return sources.length > 0 && !ConfigManager.getExternalSync().path ? VIEWS.otherMinecraft : next
     }
 
-    // An instance shows its own icon from Prism / MultiMC when it has one the player added. A folder
+    // An instance shows its own icon from its launcher when it has one the player added. A folder
     // picked by hand is shown as the folder it is; a found .minecraft as the official launcher.
     function iconOf(source){
         if(source.icon){
@@ -82,11 +83,13 @@ const OtherMinecraft = (() => {
 
     /**
      * "1.20.1 · 3 resource packs · 1 shader pack" with only what is there. The launcher is only
-     * named when instances of both Prism Launcher and MultiMC are listed; the icon tells the rest.
+     * named when instances of both Prism Launcher and MultiMC are listed (the icon tells the rest),
+     * and for LabyMod, whose profiles are often just called "Default".
      */
     function details(source){
         const parts = []
-        if(source.launcher != null && new Set(sources.map(s => s.launcher).filter(Boolean)).size > 1) parts.push(source.launcher)
+        const mmcLaunchers = new Set(sources.filter(s => s.kind === 'mmc').map(s => s.launcher).filter(Boolean))
+        if(source.kind === 'laby' || (source.launcher != null && mmcLaunchers.size > 1)) parts.push(source.launcher)
         if(source.minecraftVersion != null) parts.push(source.minecraftVersion)
         if(source.resourcePacks > 0) parts.push(t(source.resourcePacks === 1 ? 'resourcePack' : 'resourcePacks', { count: source.resourcePacks }))
         if(source.shaderPacks > 0) parts.push(t(source.shaderPacks === 1 ? 'shaderPack' : 'shaderPacks', { count: source.shaderPacks }))
@@ -187,7 +190,9 @@ const OtherMinecraft = (() => {
         })
         if(res.canceled || res.filePaths.length === 0) return
         const folder = await ExternalMC.describeFolder(res.filePaths[0])
-        const known = sources.find(s => s.path === folder.path || s.gameDir === folder.gameDir)
+        const known = sources.find(s => s.path === folder.path)
+            // LabyMod profiles share .minecraft, so its folder alone does not mean one of them.
+            ?? sources.find(s => s.kind !== 'laby' && s.gameDir === folder.gameDir)
         if(known != null){
             picked = known
         } else {

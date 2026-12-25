@@ -1021,6 +1021,8 @@ async function refreshExternalSyncInfo(){
             settingsSyncExternalInfo.textContent = Lang.queryJS('settings.settingsSync.externalInfoMissing', { path: chosen })
         } else if(info.kind === 'mmc'){
             settingsSyncExternalInfo.textContent = Lang.queryJS('settings.settingsSync.externalInfoMmc', { version, path: info.gameDir })
+        } else if(info.kind === 'laby'){
+            settingsSyncExternalInfo.textContent = Lang.queryJS('settings.settingsSync.externalInfoLaby', { version, path: info.gameDir })
         } else {
             settingsSyncExternalInfo.textContent = Lang.queryJS('settings.settingsSync.externalInfoVanilla', { version, path: info.gameDir })
         }
@@ -1043,7 +1045,7 @@ function refreshExternalDirection(){
 
 /**
  * Fill the "Sync with" list: nothing, the official launcher's folder, every Prism / MultiMC
- * instance found, and a folder chosen by hand if it is none of those.
+ * instance and LabyMod profile found, and a folder chosen by hand if it is none of those.
  *
  * @param {{path: string, direction: string}} [pending] An unsaved choice to show; the saved
  *        one when left out.
@@ -1065,6 +1067,11 @@ async function prepareExternalSync(pending){
     for(const inst of await ExternalMC.listMmcInstances()){
         const version = inst.minecraftVersion != null ? ` · ${inst.minecraftVersion}` : ''
         sources.push({ path: inst.path, label: `${inst.name}${version}`, glyph: 'folder', icon: inst.icon })
+    }
+    for(const profile of await ExternalMC.listLabyProfiles()){
+        // Profiles are often named after their version already ("1.8.9 PvP").
+        const version = profile.minecraftVersion != null && !profile.name.includes(profile.minecraftVersion) ? ` · ${profile.minecraftVersion}` : ''
+        sources.push({ path: profile.path, label: `LabyMod · ${profile.name}${version}`, glyph: 'folder', icon: profile.icon })
     }
     if(externalSyncChoice.path && !sources.some(src => samePath(src.path, externalSyncChoice.path))){
         sources.push({ path: externalSyncChoice.path, label: path.basename(externalSyncChoice.path), glyph: 'folder' })
@@ -1101,7 +1108,7 @@ async function prepareExternalSync(pending){
     }
     for(const src of sources){
         const d = document.createElement('DIV')
-        // Prism / MultiMC instances show the icon the player gave them there, if it is a file.
+        // Instances show the icon the player gave them in their launcher, if it is a file.
         const iconSource = src.icon ? { url: require('url').pathToFileURL(src.icon).href } : {}
         d.innerHTML = `${settingsIconTile(src.glyph, iconSource)}<span>${escapeHtml(src.label)}</span>`
         d.setAttribute('value', src.path)
