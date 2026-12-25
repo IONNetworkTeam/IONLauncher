@@ -9,7 +9,7 @@
  * Accept and Decline answer in place. The words are the network's own, in the launcher's language; only the menu's
  * frame is in `[js.notices]`.
  */
-/* global ipcRenderer, Lang, LoggerUtil, showTab, escapeHtml */
+/* global ipcRenderer, Lang, LoggerUtil, showTab, webTabFor, escapeHtml */
 const NoticeWeb = require('./assets/js/weburl')
 
 const Notices = (() => {
@@ -129,7 +129,7 @@ const Notices = (() => {
     function openHref(href){
         if(typeof href !== 'string' || !href.startsWith('/') || href.startsWith('//')) return
         toggle(false)
-        showTab(href.startsWith('/challenges') ? 'challenges' : 'stats', href)
+        showTab(webTabFor(href, 'stats'), href)
     }
 
     async function act(id, action){

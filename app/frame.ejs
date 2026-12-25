@@ -5,9 +5,11 @@
     is then only the navigation, without the window controls and not a drag handle.
     Ids read by other scripts: frameCoins, frameCoinsValue, settingsMediaButton, image_seal_container,
     updateDot, avatarOverlay, avatarContainer, user_text.
+    While a web tab has the whole window (shell.js, body.is-immersive) the navigation and the account
+    make way for immersiveBar: back, the page's title, full screen.
 %>
 <%
-    const tabs = ['home', 'challenges', 'stats', 'news']
+    const tabs = ['home', 'challenges', 'stats', 'news', 'build']
     const winButton = 'winbtn frameButton'
     const native = typeof nativeFrame !== 'undefined' && nativeFrame
 %>
@@ -43,7 +45,17 @@
             </div>
         <% }) %>
     </nav>
+    <div id="immersiveBar" class="tb-imm app-no-drag">
+        <button id="immersiveBack" class="tb-imm-btn">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+            <span><%= lang('frame.immersiveBack') %></span>
+        </button>
+        <span id="immersiveTitle" class="tb-imm-title"></span>
+    </div>
     <div class="tb-drag"></div>
+    <button id="immersiveFull" class="tb-imm-btn tb-imm-full app-no-drag" aria-pressed="false" title="<%= lang('frame.immersiveFull') %>" aria-label="<%= lang('frame.immersiveFull') %>">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
     <a id="frameCoins" href="#" data-tab-link="challenges" title="<%= lang('frame.coinsTitle') %>" class="tb-coins app-no-drag hidden">
         <img src="assets/images/ion/gold_ingot.png" alt="">
         <span id="frameCoinsValue">0</span>
@@ -81,6 +93,8 @@
         </div>
     <% } %>
 </div>
+<%# In full screen the bar is out of sight; touching the top edge brings it back (shell.js). %>
+<div id="frameReveal" aria-hidden="true"></div>
 <div id="noticeMenu" class="am nm" role="dialog" aria-hidden="true" aria-label="<%= lang('frame.inbox') %>">
     <div class="nm-head">
         <span class="nm-title"><%= lang('frame.inbox') %> <span class="nm-unread"></span></span>

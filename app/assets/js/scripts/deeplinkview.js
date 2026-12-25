@@ -8,26 +8,16 @@
  * never with an account the world was not opened for: it switches to that account when the
  * launcher has it, and otherwise says which account to add.
  */
-/* global ConfigManager, GameState, Slices, Lang, LoggerUtil, ipcRenderer, getCurrentView, VIEWS, setSelectedAccount, escapeHtml */
+/* global ConfigManager, GameState, Slices, Lang, LoggerUtil, ipcRenderer, getCurrentView, VIEWS, setSelectedAccount, startNetworkRelease, showNote */
 const DeepLinkView = (() => {
     const DeepLink = require('./assets/js/deeplink')
     const logger = LoggerUtil.getLogger('DeepLink')
     /** How long a link waits for the Play view (sign-in, onboarding, the release list) to be ready. */
     const READY_WAIT_MS = 120000
     const READY_POLL_MS = 500
-    /** The same pause the friends list's Join leaves between picking a release and pressing Play. */
-    const PLAY_DELAY_MS = 900
-
     const t = (key, vars) => Lang.queryJS(`deepLink.${key}`, vars)
 
-    function note(text, good = true){
-        const el = document.createElement('div')
-        el.className = `ion-rise pointer-events-auto flex max-w-sm items-center gap-3 rounded-lg border px-4 py-3 text-left text-sm text-white shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75)] ${good ? 'border-white/10 bg-ionGray' : 'border-red-400/40 bg-ionGray'}`
-        el.setAttribute('role', 'status')
-        el.innerHTML = `<span>${escapeHtml(text)}</span>`
-        document.getElementById('ionToasts')?.appendChild(el)
-        setTimeout(() => el.remove(), 10000)
-    }
+    const note = (text, good = true) => showNote(text, good)
 
     const netRelease = () => (typeof Slices !== 'undefined' ? Slices.releases() : []).find(r => r.net) ?? null
     const ready = () => getCurrentView() === VIEWS.landing && netRelease() != null && ConfigManager.getSelectedAccount() != null
@@ -50,13 +40,10 @@ const DeepLinkView = (() => {
             if(!key) return note(t('otherAccount'), false)
             setSelectedAccount(key)
         }
-        const release = netRelease()
-        if(!release) return note(t('failed'), false)
-        note(t('starting'))
-        await Slices.libraryPick(release.id)
-        setTimeout(() => {
-            if(GameState.canSwitch() && ConfigManager.getSelectedServer() === release.id) document.getElementById('launch_button').click()
-        }, PLAY_DELAY_MS)
+        // The start is the shell's (shell.js), the same one the website's play() gets.
+        const outcome = await startNetworkRelease()
+        if(outcome === 'started') note(t('starting'))
+        else note(t(outcome === 'running' ? 'gameRunning' : 'failed'), false)
     }
 
     let waiting = false

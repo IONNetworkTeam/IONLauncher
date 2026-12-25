@@ -1,13 +1,18 @@
 /**
  * The launcher shell: tabs, web tabs, the Play tab and the website bridge.
  *
- * The Play tab is drawn by the launcher. The Challenges, Stats and News tabs show the configured
- * website (weburl.js) in webviews on a persistent session, so a website login survives restarts.
- * A web tab's webview is created the first time the tab opens and kept afterwards. The Challenges
- * tab is opened in the background shortly after start, since it reports the user's coins.
+ * The Play tab is drawn by the launcher. The Challenges, Stats, News and Build tabs show the
+ * configured website (weburl.js) in webviews on a persistent session, so a website login survives
+ * restarts. A web tab's webview is created the first time the tab opens and kept afterwards. The
+ * Challenges tab is opened in the background shortly after start, since it reports the user's coins.
  *
- * The website talks to the launcher through webbridge.js with three messages, `web:report`,
- * `web:toast` and `web:linkMinecraft`; see docs/website-integration.md.
+ * The website talks to the launcher through webbridge.js: `web:report`, `web:toast`,
+ * `web:linkMinecraft`, `web:play`, `web:immersive` and the worlds on this computer
+ * (`web:localWorlds`, `web:openLocalWorld`, `web:closeLocalWorld`, `web:saveWorld`); see
+ * docs/website-integration.md.
+ *
+ * A page can have the whole window (the build area's web editor does): the title bar then holds
+ * only a way back, the page's title and full screen, and in full screen it is out of sight.
  */
 const Web = require('./assets/js/weburl')
 
@@ -44,9 +49,21 @@ function tabRoot(tab){
 }
 
 /**
+ * The tab a path on the website opens in: the build area in Build, the rest where it always did.
+ *
+ * @param {string} href A path on the website.
+ * @param {string} [fallback] The tab for everything that has no tab of its own.
+ */
+function webTabFor(href, fallback = 'challenges'){
+    if(/^\/build(?:[/?#]|$)/.test(href)) return 'build'
+    if(/^\/challenges(?:[/?#]|$)/.test(href)) return 'challenges'
+    return fallback
+}
+
+/**
  * Show a tab. Selecting the tab that is already showing returns it to its start page.
  *
- * @param {string} tab One of home, challenges, stats or news.
+ * @param {string} tab One of home, challenges, stats, news or build.
  * @param {string=} path A path on the website to open in that tab.
  */
 function showTab(tab, path){
@@ -66,11 +83,15 @@ function showTab(tab, path){
         if(typeof TitleBar !== 'undefined') TitleBar.setBadge('news', '')
         if(window.ionNewestArticle) localStorage.setItem('ion.lastSeenArticle', window.ionNewestArticle.slug)
     }
+    renderImmersive()
     if(tab === 'home') return
 
-    const view = ensureWebview(tab)
+    // A tab opened for the first time starts on the path itself: a second address set while the
+    // first is still loading is dropped.
+    const fresh = !webviews[tab]
+    const view = ensureWebview(tab, path)
     if(path){
-        navigateWebview(view, path)
+        if(!fresh) navigateWebview(view, path)
     } else if(again){
         navigateWebview(view, tabRoot(tab))
     }
@@ -107,7 +128,7 @@ function lockCurtain(setCurtain){
     setCurtain('locked', Lang.queryJS('shell.locked', { host: Web.host }))
 }
 
-function ensureWebview(tab){
+function ensureWebview(tab, path){
     if(webviews[tab]) return webviews[tab]
     const panel = document.querySelector(`[data-tab-panel="${tab}"]`)
     const setCurtain = createCurtain(panel)
@@ -118,11 +139,15 @@ function ensureWebview(tab){
     view.setAttribute('partition', tab === 'map' ? MAP_PARTITION : Web.partition)
     if(tab !== 'map') view.setAttribute('preload', WEBBRIDGE_PRELOAD)
     view.setAttribute('webpreferences', 'contextIsolation=yes, sandbox=yes')
-    view.setAttribute('src', new URL(tabRoot(tab), Web.url).toString())
+    view.setAttribute('src', new URL(path || tabRoot(tab), Web.url).toString())
     panel.appendChild(view)
     webviews[tab] = view
 
-    view.addEventListener('dom-ready', () => { view.dataset.ready = 'true' })
+    view.addEventListener('dom-ready', () => {
+        view.dataset.ready = 'true'
+        // The first page of a tab can be one that has the whole window.
+        renderImmersive()
+    })
     // A locked tab has loaded the auth gate's 401 page, so it stays behind its curtain.
     view.addEventListener('did-stop-loading', () => { if(!webLocked) setCurtain('none') })
     view.addEventListener('did-fail-load', e => {
@@ -138,7 +163,130 @@ function ensureWebview(tab){
         view.reload()
     }
     view.addEventListener('ipc-message', e => onBridgeMessage(view, e.channel, e.args[0]))
+    if(tab !== 'map'){
+        // What a page asked for holds for that page only: the next one is judged by its own path.
+        const moved = e => {
+            if(e.isMainFrame === false) return
+            const path = pathOf(view)
+            if(path !== view.dataset.path) delete immersiveAsked[tab]
+            view.dataset.path = path
+            renderImmersive()
+        }
+        view.addEventListener('did-navigate', moved)
+        view.addEventListener('did-navigate-in-page', moved)
+        view.addEventListener('page-title-updated', () => renderImmersive())
+    }
     return view
+}
+
+/* The whole window for one page */
+
+/** The web editor (/build/<world>/edit) has the whole window without asking for it. */
+const IMMERSIVE_PATH = /^\/build\/[^/]+\/edit\/?$/
+/** What a tab's page asked for with ionLauncher.immersive(): true or false. Absent: go by its path. */
+const immersiveAsked = {}
+let immersive = false
+
+function pathOf(view){
+    try {
+        const url = new URL(view.getURL())
+        return url.origin === Web.origin ? url.pathname : ''
+    } catch { return '' }
+}
+
+function wantsImmersive(tab){
+    const view = webviews[tab]
+    if(!view || tab === 'map' || view.dataset.ready !== 'true') return false
+    const path = pathOf(view)
+    if(!path) return false
+    return immersiveAsked[tab] ?? IMMERSIVE_PATH.test(path)
+}
+
+/** Give the showing tab the whole window, or take it back. Leaving also leaves full screen. */
+function renderImmersive(){
+    const on = getCurrentView() === VIEWS.landing && currentTab !== 'home' && wantsImmersive(currentTab)
+    if(on){
+        // The site's titles end on its own name ("Castle · ION Network"); the window is the launcher's.
+        const title = webviews[currentTab].getTitle().split(/\s[·|–—-]\s/)[0]
+        document.getElementById('immersiveTitle').textContent = /^https?:/.test(title) ? '' : title
+    }
+    if(on === immersive) return
+    immersive = on
+    document.body.classList.toggle('is-immersive', on)
+    document.body.classList.remove('tb-show')
+    if(on) return
+    // The navigation is back: its lit segment was last placed while it was out of sight.
+    if(typeof TitleBar !== 'undefined') TitleBar.setCurrent(currentTab)
+    if(document.body.classList.contains('is-fullscreen')) ipcRenderer.send('window:fullscreen', false)
+}
+
+/** Out of a page that has the whole window: one step back in its history, or up to the page above it. */
+function leaveImmersive(){
+    const view = webviews[currentTab]
+    if(!view) return
+    if(view.canGoBack()) return view.goBack()
+    navigateWebview(view, pathOf(view).replace(/\/[^/]+\/?$/, '') || tabRoot(currentTab))
+}
+
+document.getElementById('immersiveBack').addEventListener('click', leaveImmersive)
+document.getElementById('immersiveFull').addEventListener('click', () => ipcRenderer.send('window:fullscreen', 'toggle'))
+ipcRenderer.on('window:fullscreenChanged', (_e, on) => {
+    document.body.classList.toggle('is-fullscreen', !!on)
+    document.body.classList.remove('tb-show')
+    document.getElementById('immersiveFull').setAttribute('aria-pressed', String(!!on))
+})
+// In full screen the bar of a page that has the whole window slides away; the top edge brings it back.
+{
+    let hide = null
+    const bar = document.getElementById('frameBar')
+    const show = () => { clearTimeout(hide); document.body.classList.add('tb-show') }
+    document.getElementById('frameReveal').addEventListener('mouseenter', show)
+    bar.addEventListener('mouseenter', show)
+    bar.addEventListener('mouseleave', () => { hide = setTimeout(() => document.body.classList.remove('tb-show'), 600) })
+}
+
+/* Play, asked for by the website */
+
+/** The pause the friends list's Join leaves between picking a release and pressing Play. */
+const PLAY_DELAY_MS = 900
+
+/**
+ * Start the network's release with the selected account, as the Play button does. Never over a
+ * running or starting game.
+ *
+ * @returns {Promise<'started'|'running'|'unavailable'>}
+ */
+async function startNetworkRelease(){
+    if(getCurrentView() !== VIEWS.landing) return 'unavailable'
+    if(!GameState.canSwitch()) return 'running'
+    const release = (typeof Slices !== 'undefined' ? Slices.releases() : []).find(r => r.net)
+    if(!release || ConfigManager.getSelectedAccount() == null) return 'unavailable'
+    await Slices.libraryPick(release.id)
+    setTimeout(() => {
+        if(GameState.canSwitch() && ConfigManager.getSelectedServer() === release.id) document.getElementById('launch_button').click()
+    }, PLAY_DELAY_MS)
+    return 'started'
+}
+
+/**
+ * The website's `play()` (the world library's "Open in game" for a player who is offline: IONNexus
+ * has left the join intent, the login lands them in the world). The Play tab shows the start.
+ */
+async function playFromWebsite(){
+    const outcome = await startNetworkRelease()
+    if(outcome === 'started') showTab('home')
+    else showNote(Lang.queryJS(outcome === 'running' ? 'shell.play.running' : 'shell.play.unavailable'), false)
+    return outcome
+}
+
+/** A short line from the launcher itself, beside the website's toasts. */
+function showNote(text, good = true){
+    const el = document.createElement('div')
+    el.className = `ion-rise pointer-events-auto flex max-w-sm items-center gap-3 rounded-lg border px-4 py-3 text-left text-sm text-white shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75)] ${good ? 'border-white/10 bg-ionGray' : 'border-red-400/40 bg-ionGray'}`
+    el.setAttribute('role', 'status')
+    el.innerHTML = `<span>${escapeHtml(text)}</span>`
+    document.getElementById('ionToasts')?.appendChild(el)
+    setTimeout(() => el.remove(), 10000)
 }
 
 /* The website bridge */
@@ -166,7 +314,151 @@ function onBridgeMessage(view, channel, payload){
             // The asking page refreshes itself; the other tabs reload to show the linked account.
             if(outcome.ok) reloadWebTabs(view)
         })
+    } else if(channel === 'web:play' && Number.isInteger(payload.id)){
+        playFromWebsite()
+            .catch(err => { loggerShell.warn('Could not start the game for the website.', err); return 'unavailable' })
+            .then(outcome => view.send('web:playResult', { id: payload.id, outcome }))
+    } else if(channel === 'web:immersive'){
+        const tab = Object.keys(webviews).find(t => webviews[t] === view)
+        if(!tab || tab === 'map') return
+        immersiveAsked[tab] = payload.on === true
+        renderImmersive()
+    } else if(channel === 'web:closeLocalWorld' && typeof payload.world === 'string'){
+        ipcRenderer.send('worlds:close', payload.world, view.getWebContentsId())
+    } else if(Number.isInteger(payload.id) && Object.hasOwn(WORLD_QUESTIONS, channel)){
+        // Progress finds its way back to the asking page by this name.
+        const request = `${view.getWebContentsId()}:${payload.id}`
+        worldRequests.set(request, { view, id: payload.id })
+        WORLD_QUESTIONS[channel](view, payload, request)
+            .catch(err => { loggerShell.warn(`Could not answer ${channel}.`, err); return undefined })
+            .then(result => {
+                worldRequests.delete(request)
+                view.send('web:answer', { id: payload.id, result })
+            })
     }
+}
+
+/* Worlds between this computer and the build server (worldshare.js in the main process) */
+
+/** request name → the page waiting for it. */
+const worldRequests = new Map()
+ipcRenderer.on('worlds:progress', (_e, p) => {
+    const waiting = worldRequests.get(p?.request)
+    if(waiting) waiting.view.send('web:progress', { id: waiting.id, done: p.done, total: p.total })
+})
+
+/**
+ * The game folders whose `saves` are the player's singleplayer worlds: every release's instance,
+ * and a Minecraft outside the launcher (the one paired for settings sync, else the official one).
+ *
+ * @returns {Promise<{id: string, label: string, dir: string, version: ?string}[]>}
+ */
+async function gameFolders(){
+    const path = require('path')
+    const ExternalMC = require('./assets/js/externalmc')
+    const folders = (typeof Slices !== 'undefined' ? Slices.releases() : []).map(r => ({
+        id: r.id, label: r.name, version: r.version ?? null, dir: path.join(ConfigManager.getInstanceDirectory(), r.id)
+    }))
+    try {
+        const paired = await ExternalMC.participantFor(ConfigManager.getExternalSync())
+        const dir = paired?.dir ?? await ExternalMC.findVanillaDir()
+        if(dir) folders.push({ id: 'outside', label: Lang.queryJS('shell.worlds.outside'), version: paired?.minecraftVersion ?? null, dir })
+    } catch(err) {
+        loggerShell.warn('Could not look for a Minecraft outside the launcher.', err)
+    }
+    return folders
+}
+
+const WORLD_QUESTIONS = {
+    'web:localWorlds': async () => ipcRenderer.invoke('worlds:list', (await gameFolders()).map(({ id, label, dir }) => ({ id, label, dir }))),
+    'web:openLocalWorld': async (view, payload, request) => {
+        if(typeof payload.world !== 'string') return { error: 'gone' }
+        return ipcRenderer.invoke('worlds:open', payload.world, view.getWebContentsId(), request)
+    },
+    'web:saveWorld': (_view, payload, request) => saveWorldFromWebsite(payload, request)
+}
+
+let savingWorld = false
+
+/**
+ * The website's `saveWorld()`: a world the build server exported, into the singleplayer worlds.
+ * The page names the download and the world; where it goes the player says here.
+ */
+async function saveWorldFromWebsite(payload, request){
+    if(typeof payload.url !== 'string') return { ok: false, reason: 'bad_url' }
+    if(savingWorld) return { ok: false, reason: 'busy' }
+    savingWorld = true
+    try {
+        const name = typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : Lang.queryJS('shell.worlds.unnamed')
+        const version = typeof payload.mcVersion === 'string' ? payload.mcVersion.trim() : ''
+        const folders = await gameFolders()
+        if(folders.length === 0) return { ok: false, reason: 'failed' }
+        const target = await askWhereToSave(name, version, folders)
+        if(!target) return { ok: false, reason: 'cancelled' }
+        const res = await ipcRenderer.invoke('worlds:save', { url: payload.url, name }, target.dir, request)
+        if(res?.ok) showNote(Lang.queryJS('shell.worlds.saved', { name, where: target.label }))
+        return res
+    } finally {
+        savingWorld = false
+    }
+}
+
+/**
+ * Ask which Minecraft gets the world. The one made for the world's version is picked to begin with.
+ *
+ * @returns {Promise<?{id: string, label: string, dir: string}>} null: the player said no.
+ */
+function askWhereToSave(name, version, folders){
+    const t = (key, vars) => escapeHtml(Lang.queryJS(`shell.worlds.${key}`, vars))
+    const first = folders.find(f => version && f.version === version) ?? folders.find(f => f.id === 'outside') ?? folders[0]
+    const root = document.createElement('div')
+    root.className = 'dlg'
+    root.hidden = true
+    root.innerHTML = `
+        <div class="dlg-card is-wide" role="dialog" aria-modal="true" aria-labelledby="saveWorldTitle">
+            ${dialogHead('star', t('kicker'))}
+            <h2 id="saveWorldTitle" class="dlg-title">${t('title', { name })}</h2>
+            <p class="dlg-body">${version ? t('bodyVersion', { version }) : t('body')}</p>
+            <ul class="dlg-list" role="radiogroup" aria-label="${t('pick')}">
+                ${folders.map(f => `
+                    <li><button type="button" class="dlg-row" role="radio" data-folder="${escapeHtml(f.id)}" aria-checked="${f === first}"${f === first ? ' selected' : ''}>
+                        <span class="dlg-row-main">
+                            <span class="dlg-row-title">${escapeHtml(f.label)}</span>
+                            <span class="dlg-row-sub">${f.version ? t('folderVersion', { version: f.version }) : t('folderAny')}</span>
+                        </span>
+                        <svg class="dlg-row-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+                    </button></li>`).join('')}
+            </ul>
+            <p class="dlg-note">${t('note')}</p>
+            <div class="dlg-actions">
+                <button type="button" data-save="cancel" class="dlg-btn dlg-ghost">${t('cancel')}</button>
+                <button type="button" data-save="go" class="dlg-btn dlg-primary">${t('save')}</button>
+            </div>
+        </div>`
+    return new Promise(resolve => {
+        let picked = first
+        const done = answer => {
+            document.removeEventListener('keydown', onKey, true)
+            closeDialog(root, () => root.remove())
+            resolve(answer)
+        }
+        const onKey = e => { if(e.key === 'Escape'){ e.stopPropagation(); done(null) } }
+        root.addEventListener('click', e => {
+            const row = e.target.closest('[data-folder]')
+            if(row){
+                picked = folders.find(f => f.id === row.dataset.folder) ?? picked
+                root.querySelectorAll('[data-folder]').forEach(el => {
+                    el.toggleAttribute('selected', el === row)
+                    el.setAttribute('aria-checked', String(el === row))
+                })
+            } else if(e.target.closest('[data-save="go"]')) done(picked)
+            else if(e.target.closest('[data-save="cancel"]')) done(null)
+        })
+        document.addEventListener('keydown', onKey, true)
+        document.body.appendChild(root)
+        openDialog(root)
+        root.querySelector('[data-save="go"]').focus()
+    })
 }
 
 function renderWebState(){
@@ -388,7 +680,7 @@ function showToast(text, href){
     toast.innerHTML = `<img src="assets/images/ion/gold_ingot.png" alt="" class="h-[18px] w-[18px]" style="image-rendering:pixelated"><span>${escapeHtml(text)}</span>`
     toast.onclick = () => {
         toast.remove()
-        showTab('challenges', href)
+        showTab(webTabFor(href), href)
     }
     document.getElementById('ionToasts').appendChild(toast)
     setTimeout(() => toast.remove(), 8000)
@@ -516,10 +808,10 @@ document.addEventListener('dragstart', e => {
     }
 }, true)
 
-// Ctrl/Cmd + 1..4 switch tabs.
+// Ctrl/Cmd + 1..5 switch tabs.
 document.addEventListener('keydown', e => {
     if(!(e.ctrlKey || e.metaKey) || getCurrentView() !== VIEWS.landing) return
-    const tab = ['home', 'challenges', 'stats', 'news'][parseInt(e.key, 10) - 1]
+    const tab = ['home', 'challenges', 'stats', 'news', 'build'][parseInt(e.key, 10) - 1]
     if(tab){
         e.preventDefault()
         showTab(tab)

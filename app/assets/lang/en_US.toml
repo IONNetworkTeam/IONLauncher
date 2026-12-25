@@ -17,6 +17,8 @@ inboxReadAll = "Mark all read"
 inboxAll = "All notifications"
 navLabel = "Launcher"
 peekOpen = "Open →"
+immersiveBack = "Back"
+immersiveFull = "Full screen (F11)"
 signedIn = "Microsoft · signed in"
 addAccount = "Add account"
 manageAccounts = "Manage accounts"
@@ -446,6 +448,25 @@ retry = "Try again"
 locked = "{host} is password-protected."
 enterPassword = "Enter password"
 
+[js.shell.play]
+running = "The game is already running or starting."
+unavailable = "The launcher cannot start the game right now. Open the Play tab and press Play."
+
+[js.shell.worlds]
+outside = "Minecraft"
+unnamed = "World"
+kicker = "BUILD SERVER"
+title = "Save “{name}” to this computer?"
+body = "The world is downloaded and added to the singleplayer worlds of the Minecraft you pick."
+bodyVersion = "The world is downloaded and added to the singleplayer worlds of the Minecraft you pick. It was exported for Minecraft {version}."
+pick = "Where the world goes"
+folderVersion = "Minecraft {version}"
+folderAny = "Your own Minecraft, outside the launcher"
+note = "Nothing is replaced: a world with the same name gets a number."
+cancel = "Not now"
+save = "Save world"
+saved = "“{name}” is in your singleplayer worlds ({where})."
+
 [js.shell.link]
 kicker = "ION ACCOUNT"
 title = "Verify your Minecraft account?"
@@ -847,6 +868,7 @@ home = "Play"
 challenges = "Challenges"
 stats = "Stats"
 news = "News"
+build = "Build"
 
 [ejs.forceClose]
 kicker = "FORCE CLOSE"

@@ -86,6 +86,26 @@
 .am{position:fixed;top:42px;right:146px;z-index:70;width:290px;padding:8px;box-sizing:border-box;border-radius:14px;background:rgba(18,20,26,.92);backdrop-filter:blur(20px) saturate(1.3);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1),0 30px 70px -20px rgba(0,0,0,.8);transform-origin:85% 0;transition:opacity .2s,transform .35s cubic-bezier(.3,1.4,.5,1)}
 .am-item{display:flex;align-items:center;gap:12px;width:100%;height:40px;padding:0 10px;border:0;border-radius:8px;background:none;color:rgba(255,255,255,.85);font:500 13px 'Geist',system-ui,sans-serif;text-align:left;cursor:pointer}
 .am-item:hover{background:rgba(255,255,255,.07);color:#fff}
+/* A page with the whole window (shell.js): the bar keeps a way back, the page's title and full screen */
+.tb-imm{display:none;align-items:center;gap:10px;min-width:0;margin-left:8px;padding-left:10px;border-left:1px solid rgba(255,255,255,.08)}
+.tb-imm-btn{display:none;align-items:center;gap:7px;height:28px;padding:0 10px 0 7px;border:0;border-radius:7px;background:none;color:rgba(255,255,255,.72);font:500 12.5px 'Geist',system-ui,sans-serif;cursor:pointer;transition:color .2s,background .2s}
+.tb-imm-btn:hover{color:#fff;background:rgba(255,255,255,.07)}
+.tb-imm-btn:focus-visible{outline:2px solid rgba(255,255,255,.6);outline-offset:-2px}
+.tb-imm-full{padding:0 8px;margin-right:4px}
+.tb-imm-full[aria-pressed="true"]{color:#fff;background:rgba(255,255,255,.1)}
+.tb-imm-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgba(255,255,255,.9);font:600 12.5px 'Geist',system-ui,sans-serif}
+.is-immersive .tb-imm,.is-immersive .tb-imm-btn{display:flex}
+.is-immersive #ionNav,.is-immersive #frameCoins,.is-immersive .tb-gear-wrap,.is-immersive #avatarOverlay,.is-immersive .tb-brand span{display:none !important}
+/* The friends strip (friends.css) gives its column back too */
+.is-immersive.has-friends #landingContainer{width:100%}
+.is-immersive .fstrip{display:none}
+/* In full screen that bar is out of sight until the pointer touches the top edge */
+#frameReveal{display:none;position:fixed;top:0;left:0;right:0;height:3px;z-index:59}
+.is-immersive.is-fullscreen{--frame-h:0px}
+.is-immersive.is-fullscreen #frameReveal{display:block}
+.is-immersive.is-fullscreen .tb{position:fixed;top:0;left:0;right:0;transform:translateY(-100%);transition:transform .28s cubic-bezier(.2,.8,.2,1),background .8s;box-shadow:0 12px 30px -12px rgba(0,0,0,.8)}
+.is-immersive.is-fullscreen.tb-show .tb{transform:none}
+.is-immersive.is-fullscreen #frameButtonDockWin,.is-immersive.is-fullscreen #frameButtonDockDarwin,.is-immersive.is-fullscreen .tb-sep{display:none}
 /* Website views */
 .web{position:absolute;top:0;left:0;right:0;bottom:0;background:#1E212B;transition:transform .7s cubic-bezier(.75,0,.2,1),opacity .4s}
 /* Nav 1+ : a lit horizon under the bar, a segment that stretches between tabs, live counts, hover peeks */

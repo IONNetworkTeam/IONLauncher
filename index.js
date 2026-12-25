@@ -2,7 +2,7 @@ const remoteMain = require('@electron/remote/main')
 remoteMain.initialize()
 
 // Requirements
-const { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, safeStorage, screen, session, shell } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, nativeImage, net, Notification, protocol, safeStorage, screen, session, shell } = require('electron')
 const autoUpdater                       = require('electron-updater').autoUpdater
 const ejse                              = require('ejs-electron')
 const fs                                = require('fs')
@@ -19,6 +19,8 @@ const Friends                           = require('./app/assets/js/friends')
 const { createWallStore }               = require('./app/assets/js/wallstore')
 const DesktopEntry                      = require('./app/assets/js/desktopentry')
 const DeepLink                          = require('./app/assets/js/deeplink')
+const WorldShare                        = require('./app/assets/js/worldshare')
+const GameProcess                       = require('./app/assets/js/gameprocess')
 
 /*
  * ionlauncher:// links (deeplink.js, docs/deep-links.md). One launcher at a time: a second start,
@@ -439,10 +441,26 @@ function createWindow() {
 
     win.resizable = true
 
+    // Full screen (F11, or the button a full-window page gets): the renderer draws its title bar to match.
+    const tellFullScreen = () => {
+        if(win && !win.isDestroyed()) win.webContents.send('window:fullscreenChanged', win.isFullScreen())
+    }
+    win.on('enter-full-screen', tellFullScreen)
+    win.on('leave-full-screen', tellFullScreen)
+
     win.on('closed', () => {
         win = null
     })
 }
+
+/** @param {boolean|'toggle'} want */
+function setFullScreen(want){
+    if(!win || win.isDestroyed()) return
+    win.setFullScreen(want === 'toggle' ? !win.isFullScreen() : want === true)
+}
+ipcMain.on('window:fullscreen', (e, want) => {
+    if(win && e.sender === win.webContents) setFullScreen(want)
+})
 
 function createMenu() {
     
@@ -570,6 +588,47 @@ app.on('ready', () => {
     const web = session.fromPartition(Web.partition)
     web.setUserAgent(`${web.getUserAgent()} IONLauncher/${app.getVersion()}`)
 })
+
+/*
+ * Worlds between this computer and the build server (worldshare.js). A packed save is served to
+ * the website's pages as ionworld://local/<token>/world.zip, on the web tabs' session only. The
+ * scheme has to be fetchable from an https page and its workers, with byte ranges, hence the
+ * privileges. The handlers below answer the launcher's own window only (shell.js), which has
+ * already checked that the asking page is the website.
+ */
+protocol.registerSchemesAsPrivileged([
+    { scheme: WorldShare.SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }
+])
+let worldShare = null
+app.on('ready', () => {
+    worldShare = WorldShare.createWorldShare({
+        // On a disk, not in the system's temp folder, which is memory on many Linux systems.
+        tempDir: path.join(app.getPath('userData'), 'worldshare'),
+        siteOrigin: () => Web.origin,
+        siteUrl: () => Web.url,
+        fetch: (url, init) => net.fetch(url, init),
+        dirsInUse: () => GameProcess.dirsInUse(),
+        logger: LoggerUtil.getLogger('WorldShare')
+    })
+    session.fromPartition(Web.partition).protocol.handle(WorldShare.SCHEME, request => worldShare.respond(request))
+})
+app.on('will-quit', () => worldShare?.dispose())
+
+const fromLauncher = e => win != null && !win.isDestroyed() && e.sender === win.webContents
+/** Progress to the launcher's window, a few times a second at most, and always the last step. */
+function progressTo(request){
+    let last = 0
+    return (done, total) => {
+        const now = Date.now()
+        if(done < total && now - last < 120) return
+        last = now
+        if(win && !win.isDestroyed()) win.webContents.send('worlds:progress', { request, done, total })
+    }
+}
+ipcMain.handle('worlds:list', (e, sources) => fromLauncher(e) ? worldShare.list(Array.isArray(sources) ? sources : []) : [])
+ipcMain.handle('worlds:open', (e, key, owner, request) => fromLauncher(e) ? worldShare.openWorld(String(key), owner, progressTo(request)) : { error: 'failed' })
+ipcMain.on('worlds:close', (e, key, owner) => { if(fromLauncher(e)) worldShare.closeWorld(String(key), owner) })
+ipcMain.handle('worlds:save', (e, world, gameDir, request) => fromLauncher(e) ? worldShare.saveWorld(world, String(gameDir), progressTo(request)) : { ok: false, reason: 'failed' })
 
 // Sign out of the website: it keeps its login in localStorage, mirrored into the ion_session
 // cookie (the site's src/lib/auth/session.ts). The web tabs are reloaded by the renderer after.
@@ -721,6 +780,14 @@ app.on('login', (event, _webContents, details, authInfo, callback) => {
 })
 
 app.on('web-contents-created', (_event, contents) => {
+    // F11 is full screen in the launcher's window and in its web tabs (a focused webview keeps its keys).
+    contents.on('before-input-event', (event, input) => {
+        if(input.type !== 'keyDown' || input.key !== 'F11' || input.control || input.alt || input.meta) return
+        if(!win || win.isDestroyed()) return
+        if(contents !== win.webContents && contents.hostWebContents !== win.webContents) return
+        event.preventDefault()
+        setFullScreen('toggle')
+    })
     contents.on('will-attach-webview', (event, webPreferences, params) => {
         // A release's live map: its own partition, no site login, no bridge, its own origin only.
         if(params.partition === MAP_PARTITION){
@@ -746,6 +813,10 @@ app.on('web-contents-created', (_event, contents) => {
         }
     })
     if(contents.getType() !== 'webview') return
+    // A packed world lives as long as the page that asked for it.
+    const id = contents.id
+    contents.on('did-navigate', () => worldShare?.closeOwner(id))
+    contents.on('destroyed', () => worldShare?.closeOwner(id))
     contents.setWindowOpenHandler(({ url }) => {
         if(/^https?:/.test(url)) shell.openExternal(url)
         return { action: 'deny' }

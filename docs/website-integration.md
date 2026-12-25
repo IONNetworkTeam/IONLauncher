@@ -29,6 +29,10 @@ Each tab opens a fixed path on the site:
 | Challenges | `/challenges`                                                      |
 | Stats      | `/stats/<player>`, with the selected Minecraft account's name      |
 | News       | `/blog`                                                            |
+| Build      | `/build`, the player's worlds on the build server                  |
+
+A link the launcher opens for the site (a toast, an inbox notice) goes to the tab its path belongs
+to: `/build…` to Build, `/challenges…` to Challenges.
 
 ## Recognising the launcher
 
@@ -75,11 +79,102 @@ interface IonLauncher {
 }
 ```
 
+Later launchers add calls, so check for each one before using it:
+
+```ts
+interface IonLauncher {
+	/** Start the game on the network with the selected account, as the Play button does. */
+	play(): Promise<'started' | 'running' | 'unavailable'>;
+
+	/** Ask for the whole launcher window, or give it back (see "A page with the whole window"). */
+	immersive(on: boolean): void;
+
+	/** The singleplayer worlds on this computer (see "Worlds"). */
+	localWorlds(): Promise<LocalWorld[]>;
+	openLocalWorld(id: string, onProgress?: (done: number, total: number) => void):
+		Promise<{ url: string; size: number; name: string } | { error: 'gone' | 'in_use' | 'busy' | 'no_space' | 'too_large' | 'failed' }>;
+	closeLocalWorld(id: string): void;
+	saveWorld(world: { url: string; name: string; mcVersion: string }, onProgress?: (done: number, total: number) => void):
+		Promise<{ ok: true; folder: string } | { ok: false; reason: 'cancelled' | 'busy' | 'bad_url' | 'expired' | 'no_space' | 'too_large' | 'bad_zip' | 'failed' }>;
+}
+```
+
+`play()` takes nothing, so a page cannot steer what is started. `running` means a game is running
+or starting already; `unavailable` that the launcher cannot start one right now (no account, no
+release), and the page should ask the player to press Play.
+
 Check for the bridge before using it, so the same code runs in a normal browser:
 
 ```js
 window.ionLauncher?.report({ loggedIn: false, username: null, minecraftName: null, minecraftUuid: null, balance: null, path: location.pathname })
 ```
+
+## A page with the whole window
+
+An editor wants the window to itself. While such a page shows, the title bar holds only a way back,
+the page's title and a full screen button; the navigation, the coins, the inbox, settings, the
+account and the friends strip make way. In full screen (the button, or F11) the bar is out of sight
+and slides over the top 36 px while the pointer touches the top edge.
+
+The launcher gives the whole window to `/build/<world>/edit` without being asked. Any other page
+asks with `ionLauncher.immersive(true)`, and a page on that path can decline with
+`immersive(false)`. What a page asked for holds for that page: the next one the tab shows is judged
+by its own path. "Back" goes one step back in the tab's history, or to the page above
+(`/build/<world>`) when there is none.
+
+F11 is the only key the launcher takes from a focused web tab.
+
+## Worlds
+
+The build area can take a singleplayer world from this computer, and give one back.
+
+### To the build server
+
+```ts
+interface LocalWorld {
+	id: string;               // opaque; says nothing about where the world is
+	name: string;             // the world's name from its level.dat, else its folder's name
+	instance: string;         // the release it belongs to, or "Minecraft" for one outside the launcher
+	mcVersion: string | null; // null: last played on 1.8 or older
+	lastPlayed: number;       // ms since epoch
+	sizeBytes: number;
+	gameType: 'survival' | 'creative' | 'adventure' | 'spectator' | null;
+	icon: string | null;      // data:image/png;base64,… of the save's icon
+}
+```
+
+`localWorlds()` lists the saves of every release and of a Minecraft outside the launcher (the one
+paired for settings sync, else the official launcher's), last played first. `name` is text a player
+wrote; treat it as such.
+
+`openLocalWorld(id)` packs that save into a zip and answers with an address the page can read it
+from: `ionworld://local/<token>/world.zip`. Nothing is packed before this call. The zip is complete
+when the call answers and does not change afterwards: stored entries, zip64 only when the sizes need
+it, names relative to the save's folder (`level.dat`, `region/r.0.0.mca`), without `session.lock`
+and without links. Refusals: `gone` (not there any more, or not from the last listing), `in_use`
+(a game is running in that folder), `busy` (another world is being packed), `no_space`, `too_large`
+(past 8 GB), `failed`.
+
+The address answers `GET` with `Range: bytes=a-b` (end inclusive; `a-` and `-n` too) with 206, an
+exact `Content-Length` and `Content-Range: bytes a-b/size`; without a range, the whole file; a range
+past the end, 416. It is fetchable from the page and from its workers, and readable only by the
+website's origin. It stops answering (404) on `closeLocalWorld(id)`, when the tab loads another
+document, and when the launcher quits.
+
+### From the build server
+
+`saveWorld({url, name, mcVersion})` downloads a world zip and unpacks it into a `saves` folder. The
+launcher asks the player which Minecraft gets it, in its own window, with the release made for
+`mcVersion` picked to begin with; the page cannot choose the target.
+
+- `url` must be on the website's host or one under its domain, over https (http only for a site on
+  localhost), with the path `/media/build/download/<ticket>/<name>.zip`. Anything else: `bad_url`.
+  Redirects are not followed.
+- 403, 404 and 410 answer `expired`. One 429 with a `Retry-After` of up to 30 s is waited out.
+- The world may sit at the zip's root or in one folder inside it. Nothing is written outside the
+  new save, links are left out, and a zip with more than 200,000 entries or 16 GB is `too_large`.
+- An existing save is never replaced: the new folder gets a number (`Castle (2)`), and `folder`
+  in the answer is the name it got.
 
 ## The Play tab feed
 
