@@ -1,8 +1,9 @@
 /**
  * The title bar: Play · Challenges · Stats · News with the lit horizon and the stretching tab
  * light ("Nav 1+"), count badges and hover peeks, the coins, the settings gear and the account.
+ * The account menu also opens the ION account's settings on the website, in their own panel.
  */
-/* global ConfigManager, Lang, escapeHtml, showTab, setSelectedAccount, prepareSettings, switchView, getCurrentView, VIEWS, settingsNavItemListener, Workspace, loginOptionsCancelEnabled */
+/* global ConfigManager, Lang, escapeHtml, showTab, webState, checkWebSession, setSelectedAccount, prepareSettings, switchView, getCurrentView, VIEWS, settingsNavItemListener, Workspace, loginOptionsCancelEnabled */
 /* global loginOptionsViewOnLoginSuccess:writable, loginOptionsViewOnLoginCancel:writable, loginOptionsViewOnCancel:writable */
 const TitleBar = (() => {
     const nav = document.getElementById('ionNav')
@@ -108,7 +109,23 @@ const TitleBar = (() => {
     const accountButton = document.getElementById('avatarOverlay')
     const menu = document.getElementById('accountMenu')
 
+    /** The ION account item: its settings when the website knows the player, else a way to sign in. */
+    function renderIonItem(){
+        if(webState == null) checkWebSession()
+        const signedOut = webState?.loggedIn === false
+        menu.querySelector('.am-ion-label').textContent = Lang.queryJS(signedOut ? 'titlebar.ionSignIn' : 'titlebar.ionSettings')
+        menu.querySelector('.am-ion-hint').textContent = webState?.loggedIn ? (webState.username ?? '') : ''
+    }
+
+    /** The website's account page redirects a signed-out player to its sign-in, and back after. */
+    function openIonSettings(){
+        const view = getCurrentView()
+        if(view === VIEWS.settings && typeof Workspace !== 'undefined') Workspace.close('account', '/account')
+        else if(view === VIEWS.landing) showTab('account', '/account')
+    }
+
     function renderAccounts(){
+        renderIonItem()
         const sel = ConfigManager.getSelectedAccount()
         const others = Object.values(ConfigManager.getAuthAccounts()).filter(a => a.uuid !== sel?.uuid)
         menu.querySelector('.am-others').innerHTML = others.map(a => `
@@ -158,6 +175,11 @@ const TitleBar = (() => {
         if(e.target.closest('[data-manage]')){
             toggleMenu(false)
             openSettings('settingsNavAccount')
+            return
+        }
+        if(e.target.closest('[data-ion]')){
+            toggleMenu(false)
+            openIonSettings()
         }
     })
 

@@ -1926,10 +1926,12 @@ function prepareAccountsTab() {
 
 /** Leave settings for a page of the website in the Challenges tab. */
 function openIonPage(path){
+    // The account's own pages have their own panel, so the Challenges tab keeps its page.
+    const tab = path.startsWith('/account') ? 'account' : 'challenges'
     // The workspace saves on close and lands on the tab directly, not on the one settings came from.
-    if(typeof Workspace !== 'undefined') return Workspace.close('challenges', path)
+    if(typeof Workspace !== 'undefined') return Workspace.close(tab, path)
     fullSettingsSave()
-    switchView(getCurrentView(), VIEWS.landing, 500, 500, () => showTab('challenges', path))
+    switchView(getCurrentView(), VIEWS.landing, 500, 500, () => showTab(tab, path))
 }
 
 /** Draw the ION Account tab. Called by shell.js whenever the website reports. */
