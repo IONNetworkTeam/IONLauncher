@@ -390,7 +390,7 @@
 .am.is-open{opacity:1;transform:none;pointer-events:auto}
 .am [hidden]{display:none}
 /* Loading, welcome and login views (uibinder.js syncFrameControls; frame.ejs starts bare): only the brand and the window controls. */
-.tb.is-bare :is(#ionNav,#frameCoins,#image_seal_container,#avatarOverlay){visibility:hidden;pointer-events:none}
+.tb.is-bare :is(#ionNav,#frameCoins,.tb-gear-wrap,#avatarOverlay){visibility:hidden;pointer-events:none}
 .am-me{display:flex;align-items:center;gap:12px;padding:8px 8px 12px}
 .am-me-head{width:44px;height:44px;border-radius:8px}
 .am-me-name{display:block;font-size:15px;font-weight:700}
